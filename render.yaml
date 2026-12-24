@@ -5,7 +5,7 @@ services:
     name: docchat-api
     runtime: docker
     plan: free
-    region: oregon                 # cannot be changed later; put the database nearby
+    region: singapore              # cannot be changed later; the databases are there too
     dockerfilePath: ./Dockerfile
     healthCheckPath: /livez        # not /health: that calls every outside service
     autoDeployTrigger: checksPass  # deploy main once CI is green
