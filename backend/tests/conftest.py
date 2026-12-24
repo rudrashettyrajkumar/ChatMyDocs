@@ -2,11 +2,15 @@
 APIs.
 """
 
+import os
 import uuid
 from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
+
+# Before anything imports litellm: no download of its price list in tests.
+os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
 
 # A full set of required env vars so `create_app()` never warns/fails during
 # collection, independent of whatever the developer's real .env holds.
@@ -18,7 +22,7 @@ _TEST_ENV = {
     "QDRANT_API_KEY": "test-qdrant-key",
     "UPSTASH_URL": "http://upstash.test",
     "UPSTASH_TOKEN": "test-upstash-token",
-    "JWT_SECRET": "test-jwt-secret-not-for-prod",
+    "JWT_SECRET": "test-jwt-secret-not-for-production",
 }
 
 
@@ -60,6 +64,16 @@ def _env(monkeypatch):
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+def _fresh_local_limits():
+    """Unit tests have no Redis, so limits count in process memory, and every test
+    client shares one address. Start each test at zero."""
+    from backend.middleware import rate_limit
+
+    rate_limit._local_counts.clear()
+    rate_limit._uploads.clear()
 
 
 @pytest.fixture

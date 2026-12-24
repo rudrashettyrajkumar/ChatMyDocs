@@ -33,7 +33,6 @@ from fastapi import BackgroundTasks
 from backend.agents.answer_agent import cited_sources, stream_answer
 from backend.agents.retrieval_agent import RetrievedChunk, retrieve
 from backend.agents.rewrite_agent import rewrite
-from backend.middleware.rate_limit import increment_question_count
 from backend.services import history
 from backend.utils.guardrails import check_input, deflection
 from backend.utils.prompt_assembly import no_docs_message
@@ -53,7 +52,6 @@ def _schedule_post_process(
     store: bool,
 ) -> None:
     """STEP 6 — never awaited inline; always runs after the stream is sent."""
-    background_tasks.add_task(increment_question_count, session_id)
     if store:
         background_tasks.add_task(history.append_turn, session_id, "user", question)
         if answer_text is not None:
@@ -136,13 +134,6 @@ async def run_chat_pipeline(
     except Exception as exc:  # noqa: BLE001 — mid-stream failure degrades to one error event
         _log.warning("answer stream failed", extra={"error": repr(exc)})
         yield format_event("error", {"detail": _FRIENDLY_STREAM_ERROR})
-        _schedule_post_process(
-            background_tasks,
-            session_id=session_id,
-            question=question,
-            answer_text=None,
-            store=False,
-        )
         return
 
     answer_text = "".join(answer_parts)
