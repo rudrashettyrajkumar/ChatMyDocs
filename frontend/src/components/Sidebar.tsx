@@ -73,7 +73,7 @@ export function Sidebar({
         ))}
       </div>
 
-      <p className="text-sm text-foreground-muted">Documents auto-delete after 24h.</p>
+      <p className="text-sm text-foreground-muted">Documents stay until you delete them.</p>
     </div>
   )
 }
