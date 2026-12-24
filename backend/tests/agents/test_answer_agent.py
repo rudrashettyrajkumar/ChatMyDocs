@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import pytest
 
-from backend.agents.answer_agent import cited_sources, stream_answer
+from backend.agents.answer_agent import cited_sources, plain_citations, stream_answer
 from backend.agents.retrieval_agent import RetrievedChunk
 from backend.tests.conftest import AI
 from backend.utils.guardrails import GuardrailTripped
@@ -104,3 +104,27 @@ async def test_stream_answer_propagates_guardrail_trip_on_leaked_marker():
         with pytest.raises(GuardrailTripped):
             async for _ in stream_answer(_CHUNKS, [], "q", False, AI):
                 pass
+
+
+@pytest.mark.parametrize(
+    ("written", "shown"),
+    [
+        ("He is a physician【1】.", "He is a physician[1]."),
+        ("Yes【2†L3-L5】【1】", "Yes[2][1]"),
+        ("Both [1, 2] agree", "Both [1][2] agree"),
+        ("Plain [1] stays", "Plain [1] stays"),
+        ("A [link](https://a.example), [x], a[", "A [link](https://a.example), [x], a["),
+        ("Open [" + "long " * 20 + "text", "Open [" + "long " * 20 + "text"),
+    ],
+)
+@pytest.mark.parametrize("size", [1, 3, 500])
+async def test_every_citation_style_becomes_a_plain_marker(written, shown, size):
+    """Regression: gpt-oss cites as 【1】, so the live answers had no clickable sources."""
+
+    async def tokens():
+        for start in range(0, len(written), size):
+            yield written[start : start + size]
+
+    parts = [part async for part in plain_citations(tokens())]
+    assert "".join(parts) == shown
+    assert all(parts)

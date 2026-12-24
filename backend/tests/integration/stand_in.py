@@ -14,7 +14,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from backend.utils.embeddings import EMBED_DIM
 
-ANSWER = "The policy allows refunds within thirty days [1]."
+# Written the way gpt-oss cites.
+ANSWER = "The policy allows refunds within thirty days【1】."
 
 
 def word_vector(text: str) -> list[float]:

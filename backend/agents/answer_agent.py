@@ -25,9 +25,38 @@ from backend.utils.guardrails import guard_stream
 
 # Matches citation markers the model emits inline, e.g. "...30 days [1][3]."
 _CITATION_RE = re.compile(r"\[(\d+)\]")
+# How models really write them: gpt-oss prefers 【1】 or 【1†L3-L5】, others [1, 2].
+_CLOSED = re.compile(r"[\[【]([^\[\]【】]*)[\]】]")
+_NUMBERS = re.compile(r"\s*(\d+(?:\s*[,;]\s*\d+)*)\s*(?:†.*)?", re.DOTALL)
+_MAX_MARKER = 40
 # The whole passage, so the reader can find the cited sentence in it. Only a chunk of
 # unusual text is longer than this.
 _PASSAGE_CHARS = 6000
+
+
+async def plain_citations(tokens: AsyncIterator[str]) -> AsyncIterator[str]:
+    """Rewrite every citation style to `[1]`. A marker can be spread over several tokens, so
+    text is held back from an opening bracket until it closes or is too long for a marker."""
+
+    def rewrite(match: re.Match[str]) -> str:
+        numbers = _NUMBERS.fullmatch(match[1])
+        if not numbers:
+            return match[0]
+        return "".join(f"[{n}]" for n in re.findall(r"\d+", numbers[1]))
+
+    held = ""
+    async for token in tokens:
+        held = _CLOSED.sub(rewrite, held + token)
+        # Only the last bracket can still be open; the ones before it were handled above.
+        start = max(held.rfind("["), held.rfind("【"))
+        is_open = start >= 0 and not re.search(r"[\]】]", held[start:])
+        if not is_open or len(held) - start > _MAX_MARKER:
+            start = len(held)
+        if held[:start]:
+            yield held[:start]
+        held = held[start:]
+    if held:
+        yield held
 
 
 def stream_answer(
@@ -43,7 +72,8 @@ def stream_answer(
     """
     messages = prompt_assembly.build_messages(chunks, history, question, low_relevance)
     limit = get_settings().MAX_ANSWER_TOKENS
-    return guard_stream(llm_router.stream("answerer", messages, ai, max_tokens=limit))
+    tokens = llm_router.stream("answerer", messages, ai, max_tokens=limit)
+    return plain_citations(guard_stream(tokens))
 
 
 def _pages(chunk: RetrievedChunk) -> str:
