@@ -82,9 +82,9 @@ class Settings(BaseSettings):
     RATE_LOGIN_PER_IP_15MIN: int = 20
     RATE_LOGIN_PER_EMAIL_HOUR: int = 50
     RATE_REGISTER_PER_IP_HOUR: int = 10
-    # The header your hosting proxy sets to the real client address (Railway:
-    # X-Real-IP). Leave empty when nothing sits in front of the app: clients
-    # could forge it.
+    # The header your hosting proxy sets to the real client address (Render:
+    # CF-Connecting-IP, Railway: X-Real-IP). Leave empty when nothing sits in
+    # front of the app: clients could forge it.
     CLIENT_IP_HEADER: str = ""
     RELEVANCE_THRESHOLD: float = 0.30
     CHUNK_TOKENS: int = 450

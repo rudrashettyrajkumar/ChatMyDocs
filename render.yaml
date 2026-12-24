@@ -1,0 +1,32 @@
+# Render blueprint, free plan. Render asks for the `sync: false` values once, when the service is created.
+# The free plan sleeps after 15 idle minutes; the website shows that it is waking up.
+services:
+  - type: web
+    name: docchat-api
+    runtime: docker
+    plan: free
+    region: oregon                 # cannot be changed later; put the database nearby
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /livez        # not /health: that calls every outside service
+    autoDeployTrigger: checksPass  # deploy main once CI is green
+    envVars:
+      - key: ENV
+        value: "prod"
+      - key: CLIENT_IP_HEADER
+        value: "CF-Connecting-IP"  # Cloudflare, in front of Render, sets it and rejects forged ones
+      - key: FRONTEND_ORIGIN
+        value: "https://docchat-98q.pages.dev"  # the website allowed to call this API
+      - key: JWT_SECRET
+        generateValue: true
+      - key: QDRANT_URL
+        sync: false  # same cluster as HelpFlow; the collection is separate
+      - key: QDRANT_API_KEY
+        sync: false
+      - key: UPSTASH_URL
+        sync: false  # the REST URL
+      - key: UPSTASH_TOKEN
+        sync: false  # the REST token
+      - key: OPENROUTER_API_KEY
+        sync: false  # paid models: give this key a credit limit
+      - key: GROQ_API_KEY
+        sync: false

@@ -69,6 +69,17 @@ async def _probe(name: str, check: Callable[[], Awaitable[bool]]) -> str:
         return _DOWN
 
 
+@router.api_route("/livez", methods=["GET", "HEAD"])
+async def livez() -> dict[str, str]:
+    """The process is up. This is what a hosting platform should poll.
+
+    Render asks every few seconds and restarts the service when the answer is not
+    2xx. `/health` would then spend database, Redis and provider quota all day, and
+    turn an outage of those services into a restart loop.
+    """
+    return {"status": "ok"}
+
+
 @router.get("/health")
 async def health() -> JSONResponse:
     qdrant, redis, llm = await asyncio.gather(
