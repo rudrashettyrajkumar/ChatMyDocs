@@ -26,6 +26,7 @@ export function Workspace() {
   const { uploads, startUpload, dismiss } = useUpload(addDoc)
   const [sampleLoading, setSampleLoading] = useState(false)
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false)
+  const [aiPanelOpen, setAiPanelOpen] = useState(false)
 
   const handleTrySample = async () => {
     setSampleLoading(true)
@@ -52,6 +53,13 @@ export function Workspace() {
     onDismissUpload: dismiss,
     onTrySample: handleTrySample,
     sampleLoading,
+    aiPanelOpen,
+    onAiPanelOpen: setAiPanelOpen,
+  }
+
+  const showKeyPanel = () => {
+    setAiPanelOpen(true)
+    setMobileSidebarOpen(true) // only visible on small screens
   }
 
   return (
@@ -101,7 +109,7 @@ export function Workspace() {
           </div>
 
           <div className="flex-1 overflow-hidden">
-            <Chat hasDocuments={docs.length > 0} />
+            <Chat hasDocuments={docs.length > 0} onUseOwnKey={showKeyPanel} />
           </div>
         </div>
       </div>

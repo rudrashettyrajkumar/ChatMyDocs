@@ -1,0 +1,84 @@
+{
+  "pages": 15,
+  "chunks": 27,
+  "turns": [
+    {
+      "question": "What does John do for a living, and what does he think of her illness?",
+      "answer": "John is a physician. He does not believe that his wife is really sick, and tells friends and relatives that it is only “temporary nervous depression” [1].\n\n- He forbids her to work until she is well again [1].\n- He says that thinking about her condition is the worst thing she can do [1].\n- He gives her “a schedule prescription for each hour in the day” [2].",
+      "sources": [
+        {
+          "n": 1,
+          "doc_id": "sample",
+          "filename": "sample.pdf",
+          "pages": "1",
+          "snippet": "The Yellow Wallpaper By Charlotte Perkins Gilman It is very seldom that mere ordinary people like John and myself secure ancestral halls for the summer. A colonial mansion, a hereditary estate, I would say a haunted house, and reach the height of romantic felicity?but that would be asking too much of fate! Still I will proudly declare that there is something queer about it. Else, why should it be let so cheaply? And why have stood so long untenanted? John laughs at me, of course, but one expects that in marriage. John is practical in the extreme. He has no patience with faith, an intense horror of superstition, and he scoffs openly at any talk of things not to be felt and seen and put down in figures. John is a physician, and perhaps?(I would not say it to a living soul, of course, but this is dead paper and a great relief to my mind)?perhaps that is one reason I do not get well faster. You see, he does not believe I am sick! And what can one do? If a physician of high standing, and one?s own husband, assures friends and relatives that there is really nothing the matter with one but temporary nervous depression?a slight hysterical tendency?what is one to do? My brother is also a physician, and also of high standing, and he says the same thing. So I take phosphates or phosphites?whichever it is, and tonics, and journeys, and air, and exercise, and am absolutely forbidden to ?work? until I am well again. Personally, I disagree with their ideas. Personally, I believe that congenial work, with excitement and change, would do me good. But what is one to do? I did write for a while in spite of them; but it does exhaust me a good deal?having to be so sly about it, or else meet with heavy opposition. I sometimes fancy that in my condition if I had less opposition and more society and stimulus?but John says the very worst thing I can do is to think about my condition, and I confess it always makes me feel bad.",
+          "score": 1,
+          "cited": true
+        },
+        {
+          "n": 2,
+          "doc_id": "sample",
+          "filename": "sample.pdf",
+          "pages": "2",
+          "snippet": "that opened on the piazza and had roses all over the window, and such pretty old-fashioned chintz hangings! but John would not hear of it. He said there was only one window and not room for two beds, and no near room for him if he took another. He is very careful and loving, and hardly lets me stir without special direction. I have a schedule prescription for each hour in the day; he takes all care from me, and so I feel basely ungrateful not to value it more. He said we came here solely on my account, that I was to have perfect rest and all the air I could get. ?Your exercise depends on your strength, my dear,? said he, ?and your food somewhat on your appetite; but air you can absorb all the time.? So we took the nursery, at the top of the house. It is a big, airy room, the whole floor nearly, with windows that look all ways, and air and sunshine galore. It was nursery first and then playground and gymnasium, I should judge; for the windows are barred for little children, and there are rings and things in the walls. The paint and paper look as if a boys? school had used it. It is stripped off?the paper?in great patches all around the head of my bed, about as far as I can reach, and in a great place on the other side of the room low down. I never saw a worse paper in my life.",
+          "score": 1,
+          "cited": true
+        }
+      ]
+    },
+    {
+      "question": "What is their room like?",
+      "answer": "It is a big, airy room at the top of the house, with windows on all sides [1]. It was a nursery first and then a playground and gymnasium, the narrator thinks, because the windows are barred and there are rings in the walls [1]. The wallpaper is stripped off in great patches around the head of the bed [1].",
+      "sources": [
+        {
+          "n": 1,
+          "doc_id": "sample",
+          "filename": "sample.pdf",
+          "pages": "2",
+          "snippet": "that opened on the piazza and had roses all over the window, and such pretty old-fashioned chintz hangings! but John would not hear of it. He said there was only one window and not room for two beds, and no near room for him if he took another. He is very careful and loving, and hardly lets me stir without special direction. I have a schedule prescription for each hour in the day; he takes all care from me, and so I feel basely ungrateful not to value it more. He said we came here solely on my account, that I was to have perfect rest and all the air I could get. ?Your exercise depends on your strength, my dear,? said he, ?and your food somewhat on your appetite; but air you can absorb all the time.? So we took the nursery, at the top of the house. It is a big, airy room, the whole floor nearly, with windows that look all ways, and air and sunshine galore. It was nursery first and then playground and gymnasium, I should judge; for the windows are barred for little children, and there are rings and things in the walls. The paint and paper look as if a boys? school had used it. It is stripped off?the paper?in great patches all around the head of my bed, about as far as I can reach, and in a great place on the other side of the room low down. I never saw a worse paper in my life.",
+          "score": 1,
+          "cited": true
+        }
+      ]
+    },
+    {
+      "question": "Where is the key to the door at the end of the story?",
+      "answer": "Outside, by the front steps, under a plantain leaf [1]. The narrator has to repeat this several times before John goes to look and finds it [1].",
+      "sources": [
+        {
+          "n": 1,
+          "doc_id": "sample",
+          "filename": "sample.pdf",
+          "pages": "14-15",
+          "snippet": "as I did? But I am securely fastened now by my well-hidden rope?you don?t get me out in the road there! I suppose I shall have to get back behind the pattern when it comes night, and that is hard!\n\nIt is so pleasant to be out in this great room and creep around as I please! I don?t want to go outside. I won?t, even if Jennie asks me to. For outside you have to creep on the ground, and everything is green instead of yellow. But here I can creep smoothly on the floor, and my shoulder just fits in that long smooch around the wall, so I cannot lose my way. Why, there?s John at the door! It is no use, young man, you can?t open it! How he does call and pound! Now he?s crying for an axe. It would be a shame to break down that beautiful door! ?John dear!? said I in the gentlest voice, ?the key is down by the front steps, under a plantain leaf!? That silenced him for a few moments. Then he said?very quietly indeed, ?Open the door, my darling!? ?I can?t,? said I. ?The key is down by the front door under a plantain leaf!? And then I said it again, several times, very gently and slowly, and said it so often that he had to go and see, and he got it, of course, and came in. He stopped short by the door. ?What is the matter?? he cried. ?For God?s sake, what are you doing!? I kept on creeping just the same, but I looked at him over my shoulder. ?I?ve got out at last,? said I, ?in spite of you and Jane! And I?ve pulled off most of the paper, so you can?t put me back!? Now why should that man have fainted? But he did, and right across my path by the wall, so that I had to creep over him every time!",
+          "score": 1,
+          "cited": true
+        }
+      ]
+    },
+    {
+      "question": "In which year was the house built?",
+      "answer": "The document does not say when the house was built. It only calls it “a colonial mansion” [1] and says that it has been empty for years [2].",
+      "sources": [
+        {
+          "n": 1,
+          "doc_id": "sample",
+          "filename": "sample.pdf",
+          "pages": "1",
+          "snippet": "The Yellow Wallpaper By Charlotte Perkins Gilman It is very seldom that mere ordinary people like John and myself secure ancestral halls for the summer. A colonial mansion, a hereditary estate, I would say a haunted house, and reach the height of romantic felicity?but that would be asking too much of fate! Still I will proudly declare that there is something queer about it. Else, why should it be let so cheaply? And why have stood so long untenanted? John laughs at me, of course, but one expects that in marriage. John is practical in the extreme. He has no patience with faith, an intense horror of superstition, and he scoffs openly at any talk of things not to be felt and seen and put down in figures. John is a physician, and perhaps?(I would not say it to a living soul, of course, but this is dead paper and a great relief to my mind)?perhaps that is one reason I do not get well faster. You see, he does not believe I am sick! And what can one do? If a physician of high standing, and one?s own husband, assures friends and relatives that there is really nothing the matter with one but temporary nervous depression?a slight hysterical tendency?what is one to do? My brother is also a physician, and also of high standing, and he says the same thing. So I take phosphates or phosphites?whichever it is, and tonics, and journeys, and air, and exercise, and am absolutely forbidden to ?work? until I am well again. Personally, I disagree with their ideas. Personally, I believe that congenial work, with excitement and change, would do me good. But what is one to do? I did write for a while in spite of them; but it does exhaust me a good deal?having to be so sly about it, or else meet with heavy opposition. I sometimes fancy that in my condition if I had less opposition and more society and stimulus?but John says the very worst thing I can do is to think about my condition, and I confess it always makes me feel bad.",
+          "score": 1,
+          "cited": true
+        },
+        {
+          "n": 2,
+          "doc_id": "sample",
+          "filename": "sample.pdf",
+          "pages": "1-2",
+          "snippet": "did write for a while in spite of them; but it does exhaust me a good deal?having to be so sly about it, or else meet with heavy opposition. I sometimes fancy that in my condition if I had less opposition and more society and stimulus?but John says the very worst thing I can do is to think about my condition, and I confess it always makes me feel bad.\n\nSo I will let it alone and talk about the house. The most beautiful place! It is quite alone, standing well back from the road, quite three miles from the village. It makes me think of English places that you read about, for there are hedges and walls and gates that lock, and lots of separate little houses for the gardeners and people. There is a delicious garden! I never saw such a garden?large and shady, full of box-bordered paths, and lined with long grape-covered arbors with seats under them. There were greenhouses, too, but they are all broken now. There was some legal trouble, I believe, something about the heirs and co-heirs; anyhow, the place has been empty for years. That spoils my ghostliness, I am afraid; but I don?t care?there is something strange about the house?I can feel it. I even said so to John one moonlight evening, but he said what I felt was a draught, and shut the window. I get unreasonably angry with John sometimes. I?m sure I never used to be so sensitive. I think it is due to this nervous condition. But John says if I feel so I shall neglect proper self-control; so I take pains to control myself,?before him, at least,?and that makes me very tired. I don?t like our room a bit. I wanted one downstairs that opened on the piazza and had roses all over the window, and such pretty old-fashioned chintz hangings! but John would not hear of it. He said there was only one window and not room for two beds, and no near room for him if he took another. He is very careful and loving, and hardly lets me stir without special direction. I have a schedule prescription for",
+          "score": 1,
+          "cited": true
+        }
+      ]
+    }
+  ]
+}

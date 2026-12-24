@@ -34,7 +34,7 @@ const FEATURES = [
 ]
 
 const STEPS = [
-  { icon: Upload, title: 'Upload a PDF', body: 'Drag in a report, contract, or paper — up to 100 pages.' },
+  { icon: Upload, title: 'Upload a PDF', body: 'Drag in a report, contract, or paper — up to 30 pages.' },
   { icon: Sparkles, title: 'Ask anything', body: 'Summaries, key numbers, buried clauses — in plain language.' },
   { icon: FileText, title: 'Trust the answer', body: 'Follow the page citations straight back to the source.' },
 ]
@@ -95,13 +95,16 @@ export function Landing() {
             Try it with a sample document
             <ArrowRight className="size-4" aria-hidden />
           </Button>
-          <Link to="/register" className="w-full sm:w-auto">
+          <Link to="/sample" className="w-full sm:w-auto">
             <Button variant="secondary" size="lg" className="w-full sm:w-auto">
-              Create an account
+              See a prepared sample
             </Button>
           </Link>
         </div>
-        <p className="mt-3 text-sm text-foreground-muted">No sign-up needed for the sample.</p>
+        <p className="mt-3 text-sm text-foreground-muted">
+          No sign-up and no key needed. The live demo runs on free AI models with a daily limit; you
+          can also use your own OpenRouter or Groq key.
+        </p>
         {demoError && (
           <p role="alert" className="mt-3 text-sm text-destructive">
             {demoError}

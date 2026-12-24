@@ -1,6 +1,7 @@
 import { getToken, handleUnauthorized } from '../lib/auth-token'
 import type { ApiErrorBody, ChatEvent, DocSummary, HealthStatus, IngestProgressEvent } from './types'
 import { apiFetch } from './server'
+import { aiHeaders } from '../lib/ai'
 import { ApiError } from './types'
 
 function authHeaders(): HeadersInit {
@@ -93,7 +94,7 @@ export async function* uploadDocument(
 export async function* streamChat(question: string, signal?: AbortSignal): AsyncGenerator<ChatEvent> {
   const res = await apiFetch('/chat/stream', {
     method: 'POST',
-    headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+    headers: { ...authHeaders(), ...aiHeaders(), 'Content-Type': 'application/json' },
     body: JSON.stringify({ question }),
     signal,
   })

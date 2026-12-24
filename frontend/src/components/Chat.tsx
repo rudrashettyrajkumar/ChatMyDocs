@@ -11,7 +11,7 @@ const STARTER_QUESTIONS = [
   'Are there any important dates or numbers?',
 ]
 
-export function Chat({ hasDocuments }: { hasDocuments: boolean }) {
+export function Chat({ hasDocuments, onUseOwnKey }: { hasDocuments: boolean; onUseOwnKey: () => void }) {
   const { turns, ask, retry } = useChatStream()
   const [drawer, setDrawer] = useState<{ turnId: number; n: number } | null>(null)
 
@@ -49,6 +49,7 @@ export function Chat({ hasDocuments }: { hasDocuments: boolean }) {
             turns={turns}
             onCitationClick={(turnId, n) => setDrawer({ turnId, n })}
             onRetry={retry}
+            onUseOwnKey={onUseOwnKey}
           />
         )}
       </div>

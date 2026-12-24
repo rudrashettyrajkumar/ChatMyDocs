@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import * as authApi from '../api/auth'
 import { ApiError } from '../api/types'
 import type { AuthUser } from '../api/types'
+import { forgetUnrememberedKey } from '../lib/ai'
 import { requestSample } from '../lib/sample-request'
 import { clearToken, getToken, setToken, setUnauthorizedHandler } from '../lib/auth-token'
 
@@ -26,6 +27,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(() => {
     clearToken()
+    forgetUnrememberedKey()
     setUser(null)
   }, [])
 

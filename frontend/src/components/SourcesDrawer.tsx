@@ -14,7 +14,7 @@ export function SourcesDrawer({ sources, activeN, onClose }: Props) {
 
   useEffect(() => {
     if (activeN !== null) {
-      refs.current[activeN]?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+      refs.current[activeN]?.scrollIntoView({ block: 'start', behavior: 'smooth' })
     }
   }, [activeN])
 
@@ -65,7 +65,13 @@ export function SourcesDrawer({ sources, activeN, onClose }: Props) {
                   <span className="shrink-0 text-sm text-foreground-muted">not cited</span>
                 )}
               </div>
-              <p className="text-sm text-foreground-muted">{source.snippet}</p>
+              <p
+                className={`whitespace-pre-line text-sm text-foreground-muted ${
+                  source.n === activeN ? '' : 'line-clamp-4'
+                }`}
+              >
+                {source.snippet}
+              </p>
             </div>
           ))}
         </div>

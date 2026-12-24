@@ -4,6 +4,7 @@ import { useAuth } from './auth/AuthContext'
 import { Landing } from './pages/Landing'
 import { Login } from './pages/Login'
 import { Register } from './pages/Register'
+import { Sample } from './pages/Sample'
 import { Workspace } from './pages/Workspace'
 
 function FullscreenLoader() {
@@ -41,6 +42,7 @@ function App() {
           </PublicOnly>
         }
       />
+      <Route path="/sample" element={<Sample />} />
       <Route
         path="/login"
         element={
