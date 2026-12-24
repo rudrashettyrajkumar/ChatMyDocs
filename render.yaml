@@ -18,10 +18,10 @@ services:
         value: "https://docchat-98q.pages.dev"  # the website allowed to call this API
       - key: JWT_SECRET
         generateValue: true
-      - key: QDRANT_URL
-        sync: false  # same cluster as HelpFlow; the collection is separate
-      - key: QDRANT_API_KEY
-        sync: false
+      - key: VECTOR_STORE
+        value: "pgvector"  # Qdrant Cloud asks for a card, even for the free cluster
+      - key: DATABASE_URL
+        sync: false  # Neon connection string
       - key: UPSTASH_URL
         sync: false  # the REST URL
       - key: UPSTASH_TOKEN

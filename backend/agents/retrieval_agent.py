@@ -1,8 +1,8 @@
-"""Retrieval agent — multi-query embed + session-filtered Qdrant + RRF fusion.
+"""Retrieval agent — multi-query embed + session-filtered search + RRF fusion.
 
 ARCHITECTURE §3.2 step 4 / §5.3-5.4, spec E3 Req 2-5. Takes the rewrite
 agent's standalone queries, embeds all of them in ONE batched call, runs a
-session-filtered Qdrant search per query in parallel, fuses the ranked lists
+session-filtered search per query in parallel, fuses the ranked lists
 with `utils.rrf.reciprocal_rank_fusion`, and returns the top 6 chunks
 numbered and labeled for citation.
 
@@ -13,7 +13,7 @@ is present on every search call.
 
 Errors degrade, never break (spec Req 5): the embed call failing takes down
 the whole batch (it is a single request for all queries), so it degrades to
-empty chunks + low_relevance; a single query's Qdrant SEARCH failing degrades
+empty chunks + low_relevance; a single query's SEARCH failing degrades
 to proceeding with whichever queries succeeded; every search failing also
 degrades to empty chunks + low_relevance. This agent never raises.
 """
@@ -23,12 +23,11 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass
-from typing import Any
 
 from backend.utils.config import get_settings
 from backend.utils.embeddings import EmbeddingError, embed
-from backend.utils.qdrant_client import get_qdrant
 from backend.utils.rrf import reciprocal_rank_fusion
+from backend.utils.vector_store import Hit, get_vector_store
 
 _log = logging.getLogger("docchat.retrieval_agent")
 
@@ -69,55 +68,37 @@ def _citation_label(filename: str, page_start: int, page_end: int) -> str:
     return f"{filename}, p.{page_start}–{page_end}"
 
 
-async def _search_one(vector: list[float], session_id: str, collection: str) -> list[Any]:
-    """The ONE place the mandatory session_id filter is built (invariant 2)."""
-    from qdrant_client import models
-
-    response = await get_qdrant().query_points(
-        collection_name=collection,
-        query=vector,
-        query_filter=models.Filter(
-            must=[
-                models.FieldCondition(
-                    key="session_id", match=models.MatchValue(value=session_id)
-                )
-            ]
-        ),
-        limit=_SEARCH_LIMIT_PER_QUERY,
-        with_payload=True,
-    )
-    return response.points
-
-
-async def _search_all(
-    vectors: list[list[float]], session_id: str, collection: str
-) -> list[list[Any]]:
+async def _search_all(vectors: list[list[float]], session_id: str) -> list[list[Hit]]:
     """Run one filtered search per query vector in parallel.
 
     A failing search is logged and dropped, not propagated (spec Req 5:
     partial failure degrades to whatever succeeded).
     """
+    store = get_vector_store()
     results = await asyncio.gather(
-        *(_search_one(vector, session_id, collection) for vector in vectors),
+        *(
+            store.search(vector, session_id=session_id, limit=_SEARCH_LIMIT_PER_QUERY)
+            for vector in vectors
+        ),
         return_exceptions=True,
     )
-    lists: list[list[Any]] = []
+    lists: list[list[Hit]] = []
     for result in results:
         if isinstance(result, Exception):
-            _log.warning("qdrant search failed; degrading", extra={"error": str(result)})
+            _log.warning("vector search failed; degrading", extra={"error": str(result)})
             continue
         lists.append(result)
     return lists
 
 
-def _to_chunk(point: Any, n: int) -> RetrievedChunk:
-    payload = point.payload or {}
+def _to_chunk(point: Hit, n: int) -> RetrievedChunk:
+    payload = point.payload
     filename = payload.get("filename", "")
     page_start = payload.get("page_start", 0)
     page_end = payload.get("page_end", 0)
     return RetrievedChunk(
         n=n,
-        id=str(point.id),
+        id=point.id,
         doc_id=payload.get("doc_id", ""),
         filename=filename,
         page_start=page_start,
@@ -129,7 +110,7 @@ def _to_chunk(point: Any, n: int) -> RetrievedChunk:
 
 
 async def retrieve(queries: list[str], session_id: str) -> RetrievalResult:
-    """Embed `queries`, search Qdrant filtered to `session_id`, fuse, and label.
+    """Embed `queries`, search filtered to `session_id`, fuse, and label.
 
     Never raises: any failure degrades to `RetrievalResult([], low_relevance=True)`.
     """
@@ -143,7 +124,7 @@ async def retrieve(queries: list[str], session_id: str) -> RetrievalResult:
         _log.warning("query embedding failed; degrading", extra={"error": str(exc)})
         return _EMPTY_RESULT
 
-    result_lists = await _search_all(vectors, session_id, settings.QDRANT_COLLECTION)
+    result_lists = await _search_all(vectors, session_id)
     if not result_lists:
         return _EMPTY_RESULT
 

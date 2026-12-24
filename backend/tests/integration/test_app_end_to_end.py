@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -24,9 +25,25 @@ _PASSWORD = "password123"
 _POLICY = "Customers may request refunds within thirty days of purchase. " * 8
 
 
+_POSTGRES = os.environ.get("TEST_DATABASE_URL")
+_both_stores = pytest.mark.parametrize(
+    "world",
+    [
+        "qdrant",
+        pytest.param(
+            "pgvector", marks=pytest.mark.skipif(not _POSTGRES, reason="no TEST_DATABASE_URL")
+        ),
+    ],
+    indirect=True,
+)
+
+
 @pytest.fixture
-def world(monkeypatch):
+def world(request, monkeypatch):
     remote = StandIn()
+    monkeypatch.setenv("VECTOR_STORE", getattr(request, "param", "qdrant"))
+    if _POSTGRES:
+        monkeypatch.setenv("DATABASE_URL", _POSTGRES)
     monkeypatch.setenv("UPSTASH_URL", remote.url)
     get_settings.cache_clear()
     monkeypatch.setattr(embeddings, "_OPENROUTER_BASE", f"{remote.url}/v1")
@@ -91,6 +108,7 @@ def _sources(answer: dict) -> list[dict]:
     return next(data["sources"] for name, data in answer["events"] if name == "sources")
 
 
+@_both_stores
 def test_upload_ask_cite_and_delete(world):
     alice = _sign_up(world, "alice@example.com")
     uploaded = _upload(world, alice, _pdf(_POLICY))

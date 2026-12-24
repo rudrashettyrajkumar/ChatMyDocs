@@ -110,8 +110,7 @@ def fake_redis(monkeypatch):
 @pytest.fixture
 def fake_qdrant(monkeypatch):
     qdrant = AsyncMock()
-    monkeypatch.setattr("backend.api.documents.get_qdrant", lambda: qdrant)
-    monkeypatch.setattr("backend.ingestion.ingest_service.get_qdrant", lambda: qdrant)
+    monkeypatch.setattr("backend.utils.vector_store.get_qdrant", lambda: qdrant)
     return qdrant
 
 

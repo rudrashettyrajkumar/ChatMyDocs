@@ -27,7 +27,7 @@ from typing import Any
 from backend.ingestion.chunker import Chunk, chunk_pages
 from backend.utils.config import get_settings
 from backend.utils.embeddings import EmbeddingError, embed
-from backend.utils.qdrant_client import get_qdrant
+from backend.utils.vector_store import Point, get_vector_store
 
 _log = logging.getLogger("docchat.ingest_service")
 
@@ -54,25 +54,18 @@ def _payload(
     }
 
 
-async def _delete_doc_points(collection: str, doc_id: str) -> None:
+async def _delete_doc_points(doc_id: str, session_id: str) -> None:
     """Rollback: remove every point already upserted for `doc_id` (spec Req 4).
     Filter-based, so it's correct regardless of which batch failed.
 
     Best-effort: this already runs from an except-path (embed/upsert just
-    failed), so a SECOND failure here (e.g. Qdrant itself is unreachable) must
+    failed), so a SECOND failure here (e.g. the store is unreachable) must
     not propagate — the caller still needs to yield its `{"stage": "error"}`
     event. A failed rollback risks a few orphan points; a broken SSE stream
     with no terminal event is worse (spec Req 6, "errors degrade, never break").
     """
-    from qdrant_client import models
-
     try:
-        await get_qdrant().delete(
-            collection_name=collection,
-            points_selector=models.Filter(
-                must=[models.FieldCondition(key="doc_id", match=models.MatchValue(value=doc_id))]
-            ),
-        )
+        await get_vector_store().delete_document(doc_id, session_id=session_id)
     except Exception as exc:  # noqa: BLE001 — rollback is best-effort, never re-raises
         _log.warning(
             "rollback delete failed; some points may be orphaned",
@@ -95,7 +88,6 @@ async def run_ingestion(
     `{"stage": "error", "detail"}`.
     """
     settings = get_settings()
-    collection = settings.QDRANT_COLLECTION
 
     yield {"stage": "parsing"}
 
@@ -118,14 +110,12 @@ async def run_ingestion(
                 vectors = await embed(texts)  # one retry, per spec Req 4
             except EmbeddingError as exc:
                 _log.warning("embedding failed twice; rolling back", extra={"doc_id": doc_id})
-                await _delete_doc_points(collection, doc_id)
+                await _delete_doc_points(doc_id, session_id)
                 yield {"stage": "error", "detail": f"Embedding failed: {exc}"}
                 return
 
-        from qdrant_client import models
-
         points = [
-            models.PointStruct(
+            Point(
                 id=_point_id(doc_id, chunk.chunk_index),
                 vector=vector,
                 payload=_payload(
@@ -140,10 +130,10 @@ async def run_ingestion(
         ]
 
         try:
-            await get_qdrant().upsert(collection_name=collection, points=points)
+            await get_vector_store().upsert(points)
         except Exception as exc:  # noqa: BLE001 — any upsert failure must roll back cleanly
             _log.warning("upsert failed; rolling back", extra={"doc_id": doc_id})
-            await _delete_doc_points(collection, doc_id)
+            await _delete_doc_points(doc_id, session_id)
             yield {"stage": "error", "detail": f"Storage failed: {exc}"}
             return
 

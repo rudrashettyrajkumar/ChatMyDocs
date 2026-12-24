@@ -52,7 +52,7 @@ async def test_happy_path_progress_event_sequence():
 
     with (
         patch("backend.ingestion.ingest_service.chunk_pages", return_value=_FAKE_CHUNKS),
-        patch("backend.ingestion.ingest_service.get_qdrant", return_value=qdrant),
+        patch("backend.utils.vector_store.get_qdrant", return_value=qdrant),
         patch("backend.ingestion.ingest_service.embed", embed_mock),
     ):
         events = await _collect(
@@ -106,7 +106,7 @@ async def test_mid_embed_failure_rolls_back_and_emits_error():
 
     with (
         patch("backend.ingestion.ingest_service.chunk_pages", return_value=_FAKE_CHUNKS),
-        patch("backend.ingestion.ingest_service.get_qdrant", return_value=qdrant),
+        patch("backend.utils.vector_store.get_qdrant", return_value=qdrant),
         patch("backend.ingestion.ingest_service.embed", side_effect=_embed_fails_second_batch),
     ):
         events = await _collect(
@@ -142,7 +142,7 @@ async def test_upsert_failure_rolls_back_and_emits_error():
 
     with (
         patch("backend.ingestion.ingest_service.chunk_pages", return_value=_FAKE_CHUNKS),
-        patch("backend.ingestion.ingest_service.get_qdrant", return_value=qdrant),
+        patch("backend.utils.vector_store.get_qdrant", return_value=qdrant),
         patch("backend.ingestion.ingest_service.embed", embed_mock),
     ):
         events = await _collect(

@@ -46,7 +46,7 @@ export function AuthScaffold({
             ))}
           </ul>
         </div>
-        <p className="text-sm text-foreground-muted">Built by Raj · FastAPI · Qdrant · RRF · SSE</p>
+        <p className="text-sm text-foreground-muted">Built by Raj · FastAPI · pgvector · RRF · SSE</p>
       </aside>
 
       {/* Form panel */}

@@ -59,7 +59,7 @@ export class ApiError extends Error {
 
 export type HealthStatus = {
   status: 'ok' | 'degraded'
-  qdrant: 'ok' | 'down'
+  vectors: 'ok' | 'down'
   redis: 'ok' | 'down'
   llm: 'ok' | 'down'
 }

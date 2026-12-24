@@ -188,7 +188,7 @@ export function Landing() {
       </section>
 
       <footer className="mx-auto max-w-6xl px-5 py-10 text-center text-sm text-foreground-muted">
-        Built by Raj · FastAPI · Qdrant · RRF · SSE ·{' '}
+        Built by Raj · FastAPI · pgvector · RRF · SSE ·{' '}
         <a
           href="https://github.com/rudrashettyrajkumar/ChatMyDocs"
           target="_blank"

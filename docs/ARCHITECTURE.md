@@ -209,6 +209,10 @@ invariant #2 carries over). Async semaphore caps concurrent LLM calls at 8.
 
 ### 5.1 One collection, payload-filtered multi-tenancy
 
+> Since December 2026 the store is chosen by `VECTOR_STORE`. The public demo uses
+> `pgvector`: the same fields as columns of `docchat_chunks` in a Neon database. Code:
+> `backend/utils/vector_store.py`.
+
 ```
 Collection: docchat_chunks   (768 dims, cosine)
 Payload:    session_id (keyword, indexed)   ← tenant isolation
@@ -287,7 +291,7 @@ POST /documents            multipart PDF → SSE progress events → final
 GET  /documents            → [{doc_id, filename, pages, chunks, uploaded_at}]
 DELETE /documents/{doc_id} → {deleted: true}     (Qdrant delete by doc_id filter + Redis)
 POST /chat/stream          {question} → SSE: {token, seq}… {event: sources}… {done}
-GET  /health               → {status, qdrant, redis, llm}
+GET  /health               → {status, vectors, redis, llm}
 ```
 
 **Rate limits (Redis, per session + per IP):** 3 documents/session, 25 questions/session/day,

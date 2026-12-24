@@ -7,6 +7,7 @@ uvicorn[standard]==0.51.0
 litellm==1.115.0
 tokenizers<1              # 1.0 removed methods that litellm's token counting calls
 qdrant-client==1.18.0
+asyncpg==0.31.0           # only for VECTOR_STORE=pgvector
 httpx>=0.28.1,<1
 pydantic-settings==2.14.2
 python-multipart==0.0.37

@@ -7,6 +7,7 @@ a hardcoded model string in agent code. Values mirror ARCHITECTURE.md §4/§7/§
 
 import logging
 from functools import lru_cache
+from typing import Literal
 
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -19,8 +20,6 @@ _log = logging.getLogger("docchat.config")
 REQUIRED_IN_PROD: tuple[str, ...] = (
     "OPENROUTER_API_KEY",
     "GROQ_API_KEY",
-    "QDRANT_URL",
-    "QDRANT_API_KEY",
     "UPSTASH_URL",
     "UPSTASH_TOKEN",
     "JWT_SECRET",
@@ -61,6 +60,10 @@ class Settings(BaseSettings):
     JWT_TTL_DAYS: int = 7
 
     # --- Data stores -------------------------------------------------------
+    # Where the vectors are: "qdrant", or "pgvector" for the Postgres database at
+    # DATABASE_URL (utils/vector_store.py). Changing it needs a new upload.
+    VECTOR_STORE: Literal["qdrant", "pgvector"] = "qdrant"
+    DATABASE_URL: str | None = None  # only for pgvector
     QDRANT_URL: str | None = None
     QDRANT_API_KEY: str | None = None
     QDRANT_COLLECTION: str = "docchat_chunks"
@@ -107,7 +110,9 @@ class Settings(BaseSettings):
             _log.warning(
                 "CLIENT_IP_HEADER is not set: behind a proxy, all visitors share one rate limit."
             )
-        missing = [k for k in REQUIRED_IN_PROD if not getattr(self, k)]
+        in_postgres = self.VECTOR_STORE == "pgvector"
+        store_keys = ("DATABASE_URL",) if in_postgres else ("QDRANT_URL", "QDRANT_API_KEY")
+        missing = [k for k in REQUIRED_IN_PROD + store_keys if not getattr(self, k)]
         if not missing:
             return self
         if self.ENV == "prod":

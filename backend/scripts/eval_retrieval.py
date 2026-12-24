@@ -1,6 +1,6 @@
 """Retrieval quality eval harness (spec E3 Req 6) — NOT a pytest suite.
 
-Run deliberately, against LIVE Qdrant + LIVE OpenRouter embeddings, once
+Run deliberately, against the LIVE vector store + LIVE OpenRouter embeddings, once
 `.env` is filled in with real credentials:
 
     python -m backend.scripts.eval_retrieval
@@ -42,7 +42,7 @@ from backend.ingestion.parser import parse_pdf
 from backend.scripts.create_collection import ensure_collection
 from backend.utils.config import get_settings
 from backend.utils.embeddings import embed
-from backend.utils.qdrant_client import get_qdrant
+from backend.utils.vector_store import Point, get_vector_store
 
 _ROOT = Path(__file__).resolve().parents[2]
 _SAMPLE_PDF = _ROOT / "sample" / "sample.pdf"
@@ -76,11 +76,9 @@ async def _ingest_sample() -> int:
     texts = [c.text for c in chunks]
     vectors = await embed(texts)
 
-    from qdrant_client import models
-
     created_at = time.time()
     points = [
-        models.PointStruct(
+        Point(
             id=_point_id(chunk.chunk_index),
             vector=vector,
             payload={
@@ -96,7 +94,7 @@ async def _ingest_sample() -> int:
         )
         for chunk, vector in zip(chunks, vectors, strict=True)
     ]
-    await get_qdrant().upsert(collection_name=settings.QDRANT_COLLECTION, points=points)
+    await get_vector_store().upsert(points)
     return len(points)
 
 
@@ -175,7 +173,7 @@ async def main() -> int:
     chunk_count = await _ingest_sample()
     print(f"Ingested {chunk_count} chunks from {_EVAL_FILENAME}.")
 
-    print("Running eval questions against live Qdrant...")
+    print("Running eval questions against the live vector store...")
     hits, total, records = await _run_questions()
     _write_report(hits, total, records)
     print(f"Result: {hits}/{total} — report written to {_REPORT_PATH}")

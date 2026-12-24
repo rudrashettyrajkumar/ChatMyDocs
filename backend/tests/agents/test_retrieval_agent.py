@@ -45,7 +45,7 @@ async def test_session_filter_always_present_on_every_search_call():
             AsyncMock(return_value=[[0.1, 0.2], [0.3, 0.4]]),
         ),
         patch(
-            "backend.agents.retrieval_agent.get_qdrant",
+            "backend.utils.vector_store.get_qdrant",
             return_value=_fake_qdrant(search_mock),
         ),
     ):
@@ -69,7 +69,7 @@ async def test_partial_search_failure_degrades_to_remaining_results():
             AsyncMock(return_value=[[0.1, 0.2], [0.3, 0.4]]),
         ),
         patch(
-            "backend.agents.retrieval_agent.get_qdrant",
+            "backend.utils.vector_store.get_qdrant",
             return_value=_fake_qdrant(search_mock),
         ),
     ):
@@ -87,7 +87,7 @@ async def test_all_searches_failing_degrades_to_empty_with_low_relevance():
             AsyncMock(return_value=[[0.1, 0.2]]),
         ),
         patch(
-            "backend.agents.retrieval_agent.get_qdrant",
+            "backend.utils.vector_store.get_qdrant",
             return_value=_fake_qdrant(search_mock),
         ),
     ):
@@ -123,7 +123,7 @@ async def test_low_relevance_flag_reflects_best_score_vs_threshold(monkeypatch):
     with (
         patch("backend.agents.retrieval_agent.embed", AsyncMock(return_value=[[0.1]])),
         patch(
-            "backend.agents.retrieval_agent.get_qdrant",
+            "backend.utils.vector_store.get_qdrant",
             return_value=_fake_qdrant(search_mock),
         ),
     ):
@@ -143,7 +143,7 @@ async def test_citation_numbering_stable_and_labels_span_pages():
     with (
         patch("backend.agents.retrieval_agent.embed", AsyncMock(return_value=[[0.1]])),
         patch(
-            "backend.agents.retrieval_agent.get_qdrant",
+            "backend.utils.vector_store.get_qdrant",
             return_value=_fake_qdrant(search_mock),
         ),
     ):

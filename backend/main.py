@@ -11,6 +11,7 @@ from backend.middleware.body_limit import BodyLimitMiddleware
 from backend.scripts.create_collection import ensure_collection
 from backend.utils import llm_router, redis_client
 from backend.utils.config import get_settings
+from backend.utils.vector_store import get_vector_store
 
 logging.basicConfig(level=logging.INFO)
 _log = logging.getLogger("docchat.app")
@@ -31,7 +32,7 @@ async def _lifespan(_app: FastAPI):
     try:
         await ensure_collection()
     except Exception as exc:  # noqa: BLE001 — collection setup is not a boot gate
-        _log.warning("qdrant collection setup failed", extra={"reason": repr(exc)})
+        _log.warning("vector store setup failed", extra={"reason": repr(exc)})
     # Before the first request, not during it: on the 0.1 CPU of a free plan this import
     # takes about a minute, and the website shows that the server is waking.
     try:
@@ -39,6 +40,7 @@ async def _lifespan(_app: FastAPI):
     except Exception as exc:  # noqa: BLE001 — warm-up is an optimization, not a gate
         _log.warning("llm warm-up failed; will load on first use", extra={"reason": repr(exc)})
     yield
+    await get_vector_store().close()
 
 
 def create_app() -> FastAPI:

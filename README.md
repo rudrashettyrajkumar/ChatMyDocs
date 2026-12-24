@@ -24,19 +24,19 @@ so instead of guessing.
 └──────────────────────────┬──────────────────────────────────────┘
                            │ HTTPS + SSE
 ┌──────────────────────────▼──────────────────────────────────────┐
-│  BACKEND — FastAPI on Railway (plain Python asyncio, no        │
+│  BACKEND — FastAPI on Render (plain Python asyncio, no         │
 │  LangChain) · email/password auth · own HS256 JWT               │
 └───┬──────────────┬──────────────┬──────────────┬────────────────┘
     │              │              │              │
 ┌───▼──────┐ ┌─────▼───┐ ┌────────▼───┐ ┌────────▼────────┐
-│OpenRouter│ │  Groq   │ │   Qdrant   │ │  Upstash Redis  │
-│(LLM +    │ │(failover│ │   Cloud    │ │ (chat history + │
-│ embed)   │ │provider)│ │  (free)    │ │  rate limits)   │
+│OpenRouter│ │  Groq   │ │  pgvector  │ │  Upstash Redis  │
+│(LLM +    │ │(failover│ │  on Neon,  │ │ (chat history + │
+│ embed)   │ │provider)│ │ or Qdrant  │ │  rate limits)   │
 └──────────┘ └─────────┘ └────────────┘ └─────────────────┘
 ```
 
 PDF → PyMuPDF parse (the file itself is never stored) → token-aware chunking →
-batched embeddings → Qdrant. A question goes through a lightweight rewrite step,
+batched embeddings → vector store. A question goes through a lightweight rewrite step,
 multi-query retrieval fused with **Reciprocal Rank Fusion (RRF)**, then a streamed,
 citation-grounded answer.
 
@@ -57,7 +57,7 @@ citation-grounded answer.
 - **Injection/jailbreak guardrail** — a zero-cost regex rail runs *before* any
   model call; a blocked message never reaches an LLM and is never written to
   chat history, so a prompt-injection attempt can't poison future turns.
-- **Session isolation + orphan cleanup** — every Qdrant search carries a
+- **Session isolation + orphan cleanup** — every vector search carries a
   tenant filter keyed on the authenticated account, so one user can never see
   another's documents; a daily job sweeps any ingestion that crashed before it
   could be recorded against an account, so failed uploads never leak as
@@ -78,8 +78,13 @@ timeline; see `docs/CASE-STUDY.md` for the measurement method.)
 ## Local setup
 
 **Prerequisites:** Python 3.12, Node 22+, and a `.env` with real credentials (see
-`.env.example` — OpenRouter, Groq, Qdrant Cloud, and Upstash Redis all have free
-tiers this project fits inside).
+`.env.example` — OpenRouter (the default models are paid), Groq, Upstash Redis, and
+a vector store).
+
+**Vector store:** `VECTOR_STORE=pgvector` with a `DATABASE_URL` uses Postgres; the app
+creates its table. `VECTOR_STORE=qdrant`, the default, uses Qdrant. The public demo is set
+up for pgvector on a free Neon database, because Qdrant Cloud asked for a payment card in
+December 2026 even for its free cluster. The same tests run against both.
 
 ```bash
 # Backend
@@ -97,7 +102,8 @@ npm run dev
 
 Tests: `.venv/bin/pytest` and `.venv/bin/ruff check .`; `npm test` in `frontend/`.
 `backend/tests/integration` runs the real app, LiteLLM, PDF parser and an in-memory
-Qdrant against a local stand-in for the remote APIs. No test calls a live API.
+Qdrant against a local stand-in for the remote APIs. No test calls a live API. Set
+`TEST_DATABASE_URL` to a Postgres with pgvector to run the vector store tests there too.
 
 ## Limitations & next steps
 
@@ -113,7 +119,7 @@ Qdrant against a local stand-in for the remote APIs. No test calls a live API.
 
 ## Stack
 
-FastAPI · Qdrant Cloud · Upstash Redis · LiteLLM (OpenRouter → Groq) ·
-`gemini-embedding-001` · PyMuPDF · React 18 + Vite + Tailwind · Railway ·
+FastAPI · Postgres with pgvector (or Qdrant) · Upstash Redis · LiteLLM (OpenRouter → Groq) ·
+`gemini-embedding-001` · PyMuPDF · React 18 + Vite + Tailwind · Render ·
 Cloudflare Pages. Full design: `docs/ARCHITECTURE.md`. Case study for the
 non-technical version: `docs/CASE-STUDY.md`.

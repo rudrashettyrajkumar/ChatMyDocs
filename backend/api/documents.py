@@ -36,9 +36,9 @@ from backend.middleware.rate_limit import (
 )
 from backend.utils.client_ip import client_ip
 from backend.utils.config import get_settings
-from backend.utils.qdrant_client import get_qdrant
 from backend.utils.redis_client import dc_key, get_redis
 from backend.utils.sse import format_event
+from backend.utils.vector_store import get_vector_store
 
 router = APIRouter()
 _log = logging.getLogger("docchat.api.documents")
@@ -71,7 +71,7 @@ def _validate_pdf_bytes(data: bytes) -> None:
 async def _persist_metadata(
     *, doc_id: str, session_id: str, filename: str, pages: int, chunks: int
 ) -> None:
-    """Best-effort: the vectors are already safely in Qdrant by the time this
+    """Best-effort: the vectors are already safely stored by the time this
     runs, so a Redis hiccup here degrades `GET /documents`'s listing, not the
     document itself (errors degrade, never break).
 
@@ -188,8 +188,6 @@ async def list_documents(session_id: str = Depends(get_tenant_id)) -> list[dict]
 
 @router.delete("/documents/{doc_id}")
 async def delete_document(doc_id: str, session_id: str = Depends(get_tenant_id)) -> dict:
-    from qdrant_client import models
-
     redis = get_redis()
     try:
         doc = await redis.hgetall(dc_key("doc", doc_id))
@@ -205,12 +203,7 @@ async def delete_document(doc_id: str, session_id: str = Depends(get_tenant_id))
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Document not found.")
 
     try:
-        await get_qdrant().delete(
-            collection_name=get_settings().QDRANT_COLLECTION,
-            points_selector=models.Filter(
-                must=[models.FieldCondition(key="doc_id", match=models.MatchValue(value=doc_id))]
-            ),
-        )
+        await get_vector_store().delete_document(doc_id, session_id=session_id)
         await redis.delete(dc_key("doc", doc_id))
         await redis.srem(dc_key("session", session_id, "docs"), doc_id)
     except Exception as exc:  # noqa: BLE001 — a partial delete must not surface as a 500
