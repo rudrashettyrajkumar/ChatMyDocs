@@ -159,7 +159,7 @@ STEP 4 — RETRIEVAL (~150ms)
   default 0.30) → low_relevance=True.
   ↓
 STEP 5 — ANSWER (streaming)
-  Model: Flash via OpenRouter → Groq llama-3.3-70b fallback.
+  Model: Flash via OpenRouter → Groq gpt-oss-120b fallback.
   Prompt (see §6): grounding rules + numbered chunks + history + question.
   Contract: cite as [n] after each claim; if low_relevance or the chunks
   don't answer it, SAY SO — "The documents don't cover this" — never
@@ -171,7 +171,8 @@ STEP 5 — ANSWER (streaming)
   (id, filename, pages, text snippet, score) for the UI panel.
   ↓
 STEP 6 — POST-PROCESS (FastAPI BackgroundTasks — never blocks)
-  Redis: LPUSH turn → LTRIM 12 → TTL 24h. Increment rate counter.
+  Redis: LPUSH turn → LTRIM 12 → TTL 24h. (The question quota is counted before
+  STEP 0: counting it here let parallel requests all pass the check.)
 
 Latency to first token: ~1.2–1.6s (one fewer LLM hop than MyShiva).
 ```
@@ -191,8 +192,8 @@ funds both apps.
 
 | Role | Primary (via OpenRouter) | Fallback (Groq) | Notes |
 |---|---|---|---|
-| Query rewrite | `google/gemini-3.1-flash-lite-preview` | `llama-3.3-70b-versatile` | strict JSON out |
-| Answer (streamed) | `google/gemini-3-flash-preview` | `llama-3.3-70b-versatile` | citations contract |
+| Query rewrite | `google/gemini-3.1-flash-lite` | `openai/gpt-oss-120b` | strict JSON out |
+| Answer (streamed) | `google/gemini-3-flash-preview` | `openai/gpt-oss-120b` | citations contract |
 | Embeddings | `google/gemini-embedding-001` (768 dims) | — | queries + ingestion |
 
 All model IDs are env vars via `backend/utils/config.py` — never hardcoded (MyShiva
