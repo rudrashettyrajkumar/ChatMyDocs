@@ -1,12 +1,11 @@
 """The single chokepoint for every LLM call in DocChat (ARCHITECTURE §4).
 
 Agents NEVER import `litellm` directly — they call `complete(role, ...)` or
-`stream(role, ...)` here. A "role" (`rewriter` / `answerer`) maps to a LiteLLM
-Router deployment GROUP: the same `model_name` registered twice *is* the §4
-failover chain, and LiteLLM rotates across the group on 429/5xx/timeout
-(`num_retries=2`, `retry_after=0.5`). Role PRIMARIES come from env via
-`config.py` (invariant #3 — a model migration is a one-line env change); only
-the fixed Groq fallback is named here, the one infra spot allowed to.
+`stream(role, ...)` here. Each role (`rewriter` / `answerer`) is its own LiteLLM
+deployment group, and `FALLBACK_MODEL` is a separate `<role>-fallback` group named
+in the Router's `fallbacks`. Do not register both under one name: LiteLLM treats
+that as load balancing and sends a share of normal traffic to the fallback. All
+model ids come from env via `config.py` (invariant #3).
 
 One global `asyncio.Semaphore(MAX_CONCURRENT_LLM_CALLS)` wraps both public
 calls. For `stream()` the slot is held for the WHOLE stream lifetime (released
@@ -21,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING, Any
 
@@ -39,13 +39,6 @@ ROLE_TIMEOUTS: dict[str, float] = {
     "answerer": 20.0,
 }
 
-# Fixed fallback model id (ARCHITECTURE §4 table). Role primaries are env-driven
-# (config.py); this Groq provider-contract string is the pinned failover link of
-# both chains — a deliberately diverse second provider so one OpenRouter outage
-# isn't total. Its FREE limits should be re-verified periodically.
-_GROQ_70B = "groq/llama-3.3-70b-versatile"
-
-
 def _key_for(model: str, s: Settings) -> str | None:
     """The provider credential matching a model id's `provider/` prefix.
 
@@ -59,43 +52,65 @@ def _key_for(model: str, s: Settings) -> str | None:
 
 
 def _dep(name: str, model: str, s: Settings) -> dict[str, Any]:
-    """One Router deployment: a role `name` bound to a model + its provider key."""
-    return {
-        "model_name": name,
-        "litellm_params": {"model": model, "api_key": _key_for(model, s)},
-    }
+    """One Router deployment: a group `name` bound to a model + its provider key."""
+    params: dict[str, Any] = {"model": model, "api_key": _key_for(model, s)}
+    if model.startswith("groq/openai/gpt-oss"):
+        # These always reason before answering; "low" keeps the first token quick.
+        params["reasoning_effort"] = "low"
+    return {"model_name": name, "litellm_params": params}
+
+
+def _fallback_name(role: str) -> str:
+    return f"{role}-fallback"
 
 
 def _build_model_list(s: Settings) -> list[dict[str, Any]]:
-    """The two §4 failover chains, ordered primary-first per role.
+    """Per role: the env primary, and the fallback under its own group name."""
+    models: list[dict[str, Any]] = []
+    for role in ROLE_TIMEOUTS:
+        models.append(_dep(role, _primary_for(role, s), s))
+        if _key_for(s.FALLBACK_MODEL, s):
+            models.append(_dep(_fallback_name(role), s.FALLBACK_MODEL, s))
+    return models
 
-    Order within each `model_name` group is the failover order: an env-driven
-    OpenRouter primary then the pinned Groq fallback.
-    """
-    return [
-        _dep("rewriter", s.REWRITER_MODEL, s),
-        _dep("rewriter", _GROQ_70B, s),
-        _dep("answerer", s.ANSWERER_MODEL, s),
-        _dep("answerer", _GROQ_70B, s),
-    ]
+
+def _build_fallbacks(s: Settings) -> list[dict[str, list[str]]]:
+    if not _key_for(s.FALLBACK_MODEL, s):
+        return []
+    return [{role: [_fallback_name(role)]} for role in ROLE_TIMEOUTS]
 
 
 _router: Router | None = None
+_router_lock = threading.Lock()
 _semaphore: asyncio.Semaphore | None = None
 
 
 def _get_router() -> Router:
-    """Lazily build the shared Router singleton (heavy import deferred)."""
-    global _router
-    if _router is None:
-        from litellm import Router
+    """Build the shared Router singleton once.
 
-        _router = Router(
-            model_list=_build_model_list(get_settings()),
-            num_retries=2,
-            retry_after=0.5,
-        )
-    return _router
+    Blocking: importing LiteLLM takes about ten seconds. Call it from a worker
+    thread, or the first question freezes every other request.
+    """
+    global _router
+    with _router_lock:
+        if _router is None:
+            from litellm import Router
+
+            settings = get_settings()
+            fallbacks = _build_fallbacks(settings)
+            _router = Router(
+                model_list=_build_model_list(settings),
+                fallbacks=fallbacks,
+                # Retrying the failed provider first costs about two seconds of
+                # backoff; the fallback can answer immediately.
+                num_retries=0 if fallbacks else 1,
+            )
+        return _router
+
+
+async def warm_up() -> None:
+    """Load LiteLLM at startup, so no visitor waits for it."""
+    await asyncio.to_thread(_get_router)
 
 
 def _get_semaphore() -> asyncio.Semaphore:
@@ -119,9 +134,8 @@ def _bare(model_id: str) -> str:
     return model_id.split("/")[-1]
 
 
-def _primary_for(role: str) -> str:
+def _primary_for(role: str, s: Settings) -> str:
     """The env-configured primary model id for a role."""
-    s = get_settings()
     return {"rewriter": s.REWRITER_MODEL, "answerer": s.ANSWERER_MODEL}[role]
 
 
@@ -129,8 +143,9 @@ def _log_failover(role: str, served_model: str | None) -> None:
     """Log a structured failover event when a non-primary deployment served."""
     if not served_model:
         return
-    primary = _primary_for(role)
-    if _bare(served_model) == _bare(primary):
+    primary = _primary_for(role, get_settings())
+    # Providers may report a dated variant, e.g. `gemini-3-flash-preview-20251217`.
+    if _bare(served_model).startswith(_bare(primary)):
         return
     _log.warning(
         "llm failover",
@@ -160,7 +175,8 @@ async def complete(role: str, messages: list[dict[str, Any]], **kw: Any) -> Any:
     """
     timeout = _check_role(role)
     async with _get_semaphore():
-        response = await _get_router().acompletion(
+        router = await asyncio.to_thread(_get_router)
+        response = await router.acompletion(
             model=role, messages=messages, timeout=timeout, **kw
         )
     _log_failover(role, getattr(response, "model", None))
@@ -180,7 +196,8 @@ async def stream(role: str, messages: list[dict[str, Any]], **kw: Any) -> AsyncI
     await sem.acquire()
     served_seen = False
     try:
-        response = await _get_router().acompletion(
+        router = await asyncio.to_thread(_get_router)
+        response = await router.acompletion(
             model=role, messages=messages, stream=True, timeout=timeout, **kw
         )
         async for chunk in response:

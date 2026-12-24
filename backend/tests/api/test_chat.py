@@ -7,6 +7,8 @@ from __future__ import annotations
 import json
 from unittest.mock import AsyncMock, patch
 
+import pytest
+
 from backend.tests.conftest import bearer
 
 
@@ -17,7 +19,7 @@ def _parse_sse(text: str) -> list[dict]:
 
 def test_question_limit_returns_429(client):
     redis = AsyncMock()
-    redis.get = AsyncMock(return_value="25")  # already at MAX_QUESTIONS_PER_DAY (default 25)
+    redis.pipeline = AsyncMock(return_value=[26, 1])  # over MAX_QUESTIONS_PER_DAY (default 25)
     with patch("backend.middleware.rate_limit.get_redis", return_value=redis):
         resp = client.post("/chat/stream", json={"question": "hi"}, headers=bearer())
     assert resp.status_code == 429
@@ -26,7 +28,7 @@ def test_question_limit_returns_429(client):
 
 def test_chat_stream_is_sse_with_no_cache_headers_and_valid_frames(client):
     redis = AsyncMock()
-    redis.get = AsyncMock(return_value=None)  # under the question limit
+    redis.pipeline = AsyncMock(return_value=[1, 1])  # under the question limit
     redis.smembers = AsyncMock(return_value=[])  # no documents -> no-docs canned path
     redis.lrange = AsyncMock(return_value=[])
     with (
@@ -47,3 +49,9 @@ def test_chat_stream_is_sse_with_no_cache_headers_and_valid_frames(client):
 def test_missing_auth_is_401(client):
     resp = client.post("/chat/stream", json={"question": "hi"})
     assert resp.status_code == 401
+
+
+@pytest.mark.parametrize("question", ["", "   ", "x" * 4001])
+def test_empty_and_oversized_questions_are_422(client, question):
+    resp = client.post("/chat/stream", json={"question": question}, headers=bearer())
+    assert resp.status_code == 422

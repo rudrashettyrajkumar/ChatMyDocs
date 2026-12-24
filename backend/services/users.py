@@ -18,9 +18,11 @@ treat an unreachable store as "no such user" or "password OK".
 
 from __future__ import annotations
 
+import asyncio
 import time
 import uuid
 from dataclasses import dataclass
+from functools import cache
 
 from backend.utils.redis_client import dc_key, get_redis
 from backend.utils.security import hash_password, verify_password
@@ -69,11 +71,16 @@ def _to_user(record: dict[str, str]) -> AuthUser:
     )
 
 
+@cache
+def _decoy_hash() -> str:
+    return hash_password(uuid.uuid4().hex)
+
+
 async def register_user(email: str, password: str, name: str | None = None) -> AuthUser:
     """Create a new account. Raises `EmailAlreadyRegistered` / `AuthUnavailable`.
 
-    The email→record and id→email keys are written together (pipeline) so a
-    partially-created user can never exist.
+    HSETNX claims the email atomically, so of two simultaneous sign-ups one gets
+    `EmailAlreadyRegistered` instead of overwriting the other's account.
     """
     email_norm = _normalize_email(email)
     redis = get_redis()
@@ -82,26 +89,34 @@ async def register_user(email: str, password: str, name: str | None = None) -> A
         if existing:
             raise EmailAlreadyRegistered(email_norm)
 
+        # PBKDF2 takes hundreds of milliseconds of CPU; on the event loop it would
+        # freeze every open chat stream.
+        password_hash = await asyncio.to_thread(hash_password, password)
         user_id = str(uuid.uuid4())
         created_at = time.time()
         clean_name = (name or "").strip() or None
-        await redis.pipeline(
-            (
-                "HSET",
-                _user_key(email_norm),
-                "id",
-                user_id,
-                "email",
-                email_norm,
-                "name",
-                clean_name or "",
-                "password_hash",
-                hash_password(password),
-                "created_at",
-                created_at,
-            ),
-            ("SET", _id_key(user_id), email_norm),
-        )
+        if not await redis.hsetnx(_user_key(email_norm), "id", user_id):
+            raise EmailAlreadyRegistered(email_norm)
+        try:
+            await redis.pipeline(
+                (
+                    "HSET",
+                    _user_key(email_norm),
+                    "email",
+                    email_norm,
+                    "name",
+                    clean_name or "",
+                    "password_hash",
+                    password_hash,
+                    "created_at",
+                    created_at,
+                ),
+                ("SET", _id_key(user_id), email_norm),
+            )
+        except Exception:
+            # Free the email, or this person could never sign up.
+            await redis.delete(_user_key(email_norm))
+            raise
     except EmailAlreadyRegistered:
         raise
     except Exception as exc:  # noqa: BLE001 — an auth store outage must not read as "created"
@@ -120,7 +135,11 @@ async def authenticate(email: str, password: str) -> AuthUser:
         record = await redis.hgetall(_user_key(email))
     except Exception as exc:  # noqa: BLE001 — can't verify ⇒ 503, never a false accept
         raise AuthUnavailable(str(exc)) from exc
-    if not record or not verify_password(password, record.get("password_hash", "")):
+    # Unknown emails do the same work as known ones, so response time does not
+    # reveal who has an account.
+    stored = record.get("password_hash") or await asyncio.to_thread(_decoy_hash)
+    verified = await asyncio.to_thread(verify_password, password, stored)
+    if not record.get("password_hash") or not verified:
         raise InvalidCredentials
     return _to_user(record)
 

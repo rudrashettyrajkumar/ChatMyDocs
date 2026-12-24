@@ -8,7 +8,7 @@ from backend.utils.config import REQUIRED_IN_PROD, Settings
 def test_defaults_when_env_present():
     s = Settings()
     assert s.ENV == "dev"
-    assert s.REWRITER_MODEL == "openrouter/google/gemini-3.1-flash-lite-preview"
+    assert s.REWRITER_MODEL == "openrouter/google/gemini-3.1-flash-lite"
     assert s.ANSWERER_MODEL == "openrouter/google/gemini-3-flash-preview"
     assert s.EMBED_MODEL == "openrouter/google/gemini-embedding-001"
     assert s.QDRANT_COLLECTION == "docchat_chunks"

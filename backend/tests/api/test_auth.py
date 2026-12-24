@@ -20,6 +20,16 @@ class FakeUserRedis:
     async def hgetall(self, key):
         return dict(self.hashes.get(key, {}))
 
+    async def hsetnx(self, key, field, value):
+        record = self.hashes.setdefault(key, {})
+        if field in record:
+            return 0
+        record[field] = str(value)
+        return 1
+
+    async def delete(self, key):
+        return int(self.hashes.pop(key, None) is not None)
+
     async def get(self, key):
         return self.strings.get(key)
 
@@ -99,3 +109,50 @@ def test_register_rejects_bad_email_and_short_password(client, fake_users):
     assert client.post(
         "/auth/register", json={"email": "ok@example.com", "password": "short"}
     ).status_code == 422
+
+
+def test_failed_sign_up_does_not_block_the_email(client, fake_users, monkeypatch):
+    """The email is claimed first; if saving then fails, the claim is undone."""
+    working = fake_users.pipeline
+    payload = {"email": "retry@example.com", "password": "longenough1"}
+
+    async def broken(*commands):
+        raise ConnectionError("store went away")
+
+    fake_users.pipeline = broken
+    assert client.post("/auth/register", json=payload).status_code == 503
+    fake_users.pipeline = working
+    assert client.post("/auth/register", json=payload).status_code == 201
+
+
+def test_repeated_logins_from_one_address_are_stopped(client, fake_users, monkeypatch):
+    from backend.utils.config import get_settings
+
+    monkeypatch.setenv("RATE_LOGIN_PER_IP_15MIN", "3")
+    get_settings.cache_clear()
+    codes = [
+        client.post(
+            "/auth/login",
+            json={"email": f"u{i}@example.com", "password": "wrong-pass-1"},
+            headers={"X-Forwarded-For": f"9.9.9.{i}"},  # forging it must not help
+        ).status_code
+        for i in range(5)
+    ]
+    assert codes == [401, 401, 401, 429, 429]
+
+
+def test_guessing_one_account_from_many_addresses_is_stopped(client, fake_users, monkeypatch):
+    from backend.utils.config import get_settings
+
+    monkeypatch.setenv("CLIENT_IP_HEADER", "X-Real-IP")
+    monkeypatch.setenv("RATE_LOGIN_PER_EMAIL_HOUR", "2")
+    get_settings.cache_clear()
+    codes = [
+        client.post(
+            "/auth/login",
+            json={"email": "victim@example.com", "password": "wrong-pass-1"},
+            headers={"X-Real-IP": f"203.0.113.{i}"},
+        ).status_code
+        for i in range(4)
+    ]
+    assert codes == [401, 401, 429, 429]

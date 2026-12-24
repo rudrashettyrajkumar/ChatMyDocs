@@ -88,6 +88,10 @@ class UpstashRedis:
             fields.extend((field, value))
         return await self._command("HSET", key, *fields)
 
+    async def hsetnx(self, key: str, field: str, value: Any) -> int:
+        """1 if the field was set, 0 if it already existed (atomic)."""
+        return await self._command("HSETNX", key, field, value)
+
     async def hgetall(self, key: str) -> dict[str, str]:
         """Upstash returns a flat `[field, value, field, value, ...]` array;
         pair it up into a dict (`{}` for a missing/expired key)."""

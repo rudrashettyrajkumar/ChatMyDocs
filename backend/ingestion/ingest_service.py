@@ -17,6 +17,7 @@ ghosts survive a failed run.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 import uuid
@@ -98,7 +99,7 @@ async def run_ingestion(
 
     yield {"stage": "parsing"}
 
-    chunks = chunk_pages(pages)
+    chunks = await asyncio.to_thread(chunk_pages, pages)  # tokenizing is CPU work
     yield {"stage": "chunking", "chunks": len(chunks)}
 
     total = len(chunks)

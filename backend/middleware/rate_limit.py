@@ -1,79 +1,147 @@
-"""Redis-backed request quotas — the abuse shield for auth-free endpoints
-(ARCHITECTURE §7, spec E2 Req 1/deliverables, spec E4 Req 5).
+"""Request quotas and limits (ARCHITECTURE §7).
 
-Independent counters guard the two write paths:
+* **Documents per account**: the size of the `dc:session:{sid}:docs` set plus
+  uploads still running, so parallel uploads cannot pass the check together.
+* **Uploads per IP per day**: accounts are free to create, so a per-account quota
+  alone would not protect the shared OpenRouter credit.
+* **Questions per account per day**: counted before any LLM call. Counting after
+  the answer let parallel requests all pass the check.
+* **Sign-in and registration**: per IP, and per email for sign-in.
 
-* **Session doc count** — derived live from the `dc:session:{sid}:docs` set
-  size, never a separate counter. Deleting a document frees a slot
-  immediately with no desync risk.
-* **IP upload count** — a rolling 24h `INCR` counter (`dc:iplimit:{ip}`).
-  DocChat has no auth, so this is the only thing stopping one visitor from
-  burning the shared OpenRouter credit with junk uploads.
-* **Session question count** (`dc:qcount:{sid}`) — a rolling 24h counter for
-  `POST /chat/stream` (spec E4 Req 5). Split into a GET-only check and a
-  separate increment so the check can run BEFORE any LLM call while the
-  increment stays a cheap post-stream `BackgroundTask` (ARCHITECTURE §3.2 step
-  6) — a request that never reaches the answer step still counts once it was
-  asked, but the increment itself never blocks the response.
-
-All raise on rejection (`IngestValidationError` for uploads, `QuestionLimitExceeded`
-for chat) so the API layer can turn every pre-stream rejection into a friendly 4xx
-in one place. A Redis OUTAGE, however, is not a rejection: per the "errors degrade,
-never break" invariant, a quota check that can't reach Redis logs a warning and lets
-the request proceed rather than surfacing a raw 500 — an unenforced quota beats a
-broken request path.
+If Redis is unreachable, counters fall back to this process's memory: errors
+degrade, and the credit stays protected. The container runs one worker.
 """
 
 from __future__ import annotations
 
+import hashlib
 import logging
+import time
+from collections.abc import Awaitable, Callable
+
+from fastapi import HTTPException, Request, status
 
 from backend.ingestion.errors import IngestValidationError
+from backend.utils.client_ip import client_ip
 from backend.utils.config import get_settings
 from backend.utils.redis_client import dc_key, get_redis
 
 _log = logging.getLogger("docchat.rate_limit")
-_IP_LIMIT_TTL_S = 24 * 3600
+_DAY_S = 24 * 3600
 
 
 class QuestionLimitExceeded(Exception):
-    """The session has already asked `MAX_QUESTIONS_PER_DAY` questions today."""
+    """The account has already asked `MAX_QUESTIONS_PER_DAY` questions today."""
 
 
-async def check_session_doc_limit(session_id: str) -> None:
-    """Reject once a session already holds `MAX_DOCS_PER_SESSION` documents."""
-    settings = get_settings()
+# In-process counters, used only while Redis is unreachable: {key: (count, expires)}.
+_local_counts: dict[str, tuple[int, float]] = {}
+_MAX_LOCAL_KEYS = 10_000
+
+
+def _hit_locally(key: str, window_s: int) -> int:
+    now = time.monotonic()
+    if len(_local_counts) >= _MAX_LOCAL_KEYS:
+        for stale in [k for k, (_, expires) in _local_counts.items() if expires <= now]:
+            del _local_counts[stale]
+        if len(_local_counts) >= _MAX_LOCAL_KEYS:
+            _local_counts.clear()
+    count, expires = _local_counts.get(key, (0, 0.0))
+    if expires <= now:
+        count, expires = 0, now + window_s
+    _local_counts[key] = (count + 1, expires)
+    return count + 1
+
+
+async def _hit(key: str, window_s: int) -> int:
+    """Count one request in a fixed window and return the running total.
+
+    These limits protect sign-in and the shared API credit, so a Redis outage
+    falls back to per-process counting instead of "no limit". INCR and EXPIRE go
+    in one round trip: a counter left without a TTL would block a caller forever.
+    """
     try:
-        count = len(await get_redis().smembers(dc_key("session", session_id, "docs")))
+        count, _ = await get_redis().pipeline(("INCR", key), ("EXPIRE", key, window_s, "NX"))
+        return int(count)
+    except Exception as exc:  # noqa: BLE001 — any Redis failure means "count here instead"
+        _log.warning("rate limit store unavailable; counting locally", extra={"error": str(exc)})
+        return _hit_locally(key, window_s)
+
+
+async def _enforce(key: str, *, limit: int, window_s: int) -> None:
+    if await _hit(key, window_s) > limit:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many attempts. Please wait a while and try again.",
+            headers={"Retry-After": str(window_s)},
+        )
+
+
+def limit_per_ip(scope: str, setting: str, window_s: int) -> Callable[[Request], Awaitable[None]]:
+    """A route dependency: at most `Settings.<setting>` requests per IP per window."""
+
+    async def dependency(request: Request) -> None:
+        await _enforce(
+            dc_key("rl", scope, "ip", client_ip(request)),
+            limit=getattr(get_settings(), setting),
+            window_s=window_s,
+        )
+
+    return dependency
+
+
+async def check_login_email(email: str) -> None:
+    """Limit sign-in attempts against one account, whatever address they come from."""
+    digest = hashlib.sha256(email.encode()).hexdigest()[:32]  # keep the address out of Redis
+    await _enforce(
+        dc_key("rl", "login", "email", digest),
+        limit=get_settings().RATE_LOGIN_PER_EMAIL_HOUR,
+        window_s=3600,
+    )
+
+
+# Uploads in progress: {session_id: {upload_id: started}}. An entry expires, in
+# case a client disconnects before its stream starts and nothing releases it.
+_uploads: dict[str, dict[str, float]] = {}
+_UPLOAD_MAX_S = 600
+
+
+def release_upload(session_id: str, upload_id: str) -> None:
+    running = _uploads.get(session_id, {})
+    running.pop(upload_id, None)
+    if not running:
+        _uploads.pop(session_id, None)
+
+
+async def reserve_upload(session_id: str, upload_id: str) -> None:
+    """Take one of the account's `MAX_DOCS_PER_SESSION` slots, or reject.
+
+    The caller must `release_upload` when ingestion ends.
+    """
+    limit = get_settings().MAX_DOCS_PER_SESSION
+    now = time.monotonic()
+    running = _uploads.setdefault(session_id, {})
+    for stale in [k for k, started in running.items() if now - started > _UPLOAD_MAX_S]:
+        del running[stale]
+    running[upload_id] = now  # before the await, so parallel uploads see each other
+    try:
+        stored = len(await get_redis().smembers(dc_key("session", session_id, "docs")))
     except Exception as exc:  # noqa: BLE001 — Redis outage must not break uploads
-        _log.warning("session doc count check failed; allowing upload", extra={"error": str(exc)})
-        return
-    if count >= settings.MAX_DOCS_PER_SESSION:
+        _log.warning("document count check failed; allowing upload", extra={"error": str(exc)})
+        stored = 0
+    if stored + len(running) > limit:
+        release_upload(session_id, upload_id)
         raise IngestValidationError(
             "too_many_documents",
-            f"This session already has {count} documents "
-            f"(limit {settings.MAX_DOCS_PER_SESSION}). Delete one first.",
+            f"You can keep {limit} documents at a time. Delete one first.",
             status_code=400,
         )
 
 
-async def check_and_increment_ip_upload(client_ip: str) -> None:
-    """Bump the IP's daily upload counter; reject once it exceeds the cap.
-
-    The TTL is set only on the FIRST increment of the window so it always
-    expires ~24h after that first upload, not after every subsequent one.
-    """
-    settings = get_settings()
-    redis = get_redis()
-    key = dc_key("iplimit", client_ip)
-    try:
-        count = await redis.incr(key)
-        if count == 1:
-            await redis.expire(key, _IP_LIMIT_TTL_S)
-    except Exception as exc:  # noqa: BLE001 — Redis outage must not break uploads
-        _log.warning("IP upload count check failed; allowing upload", extra={"error": str(exc)})
-        return
-    if count > settings.MAX_UPLOADS_PER_IP_DAY:
+async def check_and_increment_ip_upload(caller_ip: str) -> None:
+    """Count one upload for this IP; reject once it exceeds the daily cap."""
+    count = await _hit(dc_key("iplimit", caller_ip), _DAY_S)
+    if count > get_settings().MAX_UPLOADS_PER_IP_DAY:
         raise IngestValidationError(
             "upload_limit_exceeded",
             "Upload limit reached for today. Please try again tomorrow.",
@@ -81,39 +149,12 @@ async def check_and_increment_ip_upload(client_ip: str) -> None:
         )
 
 
-def _qcount_key(session_id: str) -> str:
-    return dc_key("qcount", session_id)
-
-
-async def check_question_limit(session_id: str) -> None:
-    """GET-only pre-check — must run before any LLM call (spec Req 5).
-
-    Reads the counter without incrementing it: the paired INCR happens in
-    `increment_question_count`, run as a post-stream BackgroundTask so a
-    request that fails before the answer step doesn't burn a slot twice and a
-    slow answer doesn't delay the response with a write.
-    """
+async def consume_question(session_id: str) -> None:
+    """Count one question; raise once the account is over its daily quota."""
     settings = get_settings()
-    try:
-        raw = await get_redis().get(_qcount_key(session_id))
-    except Exception as exc:  # noqa: BLE001 — a Redis outage must not break chat
-        _log.warning("question limit check failed; allowing", extra={"error": str(exc)})
-        return
-    count = int(raw) if raw else 0
-    if count >= settings.MAX_QUESTIONS_PER_DAY:
+    count = await _hit(dc_key("qcount", session_id), settings.SESSION_TTL_HOURS * 3600)
+    if count > settings.MAX_QUESTIONS_PER_DAY:
         raise QuestionLimitExceeded(
             f"Daily question limit reached ({settings.MAX_QUESTIONS_PER_DAY}/day). "
             "Please try again tomorrow."
         )
-
-
-async def increment_question_count(session_id: str) -> None:
-    """Bump the session's daily question counter; TTL set only on the first hit."""
-    settings = get_settings()
-    key = _qcount_key(session_id)
-    try:
-        count = await get_redis().incr(key)
-        if count == 1:
-            await get_redis().expire(key, settings.SESSION_TTL_HOURS * 3600)
-    except Exception as exc:  # noqa: BLE001 — a Redis outage must not break chat
-        _log.warning("question count increment failed", extra={"error": str(exc)})

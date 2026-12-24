@@ -88,6 +88,8 @@ class FakeRedis:
         for name, key, *args in commands:
             if name == "HSET":
                 results.append(await self.hset(key, dict(zip(args[0::2], args[1::2], strict=True))))
+            elif name == "INCR":
+                results.append(await self.incr(key))
             elif name == "EXPIRE":
                 results.append(await self.expire(key, args[0]))
             elif name == "SADD":

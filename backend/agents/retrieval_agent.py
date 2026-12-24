@@ -73,9 +73,9 @@ async def _search_one(vector: list[float], session_id: str, collection: str) -> 
     """The ONE place the mandatory session_id filter is built (invariant 2)."""
     from qdrant_client import models
 
-    return await get_qdrant().search(
+    response = await get_qdrant().query_points(
         collection_name=collection,
-        query_vector=vector,
+        query=vector,
         query_filter=models.Filter(
             must=[
                 models.FieldCondition(
@@ -84,7 +84,9 @@ async def _search_one(vector: list[float], session_id: str, collection: str) -> 
             ]
         ),
         limit=_SEARCH_LIMIT_PER_QUERY,
+        with_payload=True,
     )
+    return response.points
 
 
 async def _search_all(

@@ -42,8 +42,12 @@ class Settings(BaseSettings):
     # Gemini models served VIA OpenRouter (one gateway, one key); Groq is the
     # failover (ARCHITECTURE §4). The key for each model is derived from its
     # provider prefix in llm_router._key_for.
-    REWRITER_MODEL: str = "openrouter/google/gemini-3.1-flash-lite-preview"
+    REWRITER_MODEL: str = "openrouter/google/gemini-3.1-flash-lite"
     ANSWERER_MODEL: str = "openrouter/google/gemini-3-flash-preview"
+    # Tried for both roles when the primary fails. Keep it on another provider.
+    FALLBACK_MODEL: str = "groq/openai/gpt-oss-120b"
+    # Changing this needs every document to be uploaded again: vectors from two
+    # models are not comparable.
     EMBED_MODEL: str = "openrouter/google/gemini-embedding-001"
 
     # --- Provider credentials -------------------------------------------
@@ -70,6 +74,18 @@ class Settings(BaseSettings):
     MAX_DOCS_PER_SESSION: int = 3
     MAX_QUESTIONS_PER_DAY: int = 25
     MAX_UPLOADS_PER_IP_DAY: int = 10
+    # Text extracted from one PDF. A small file can expand to far more text than
+    # its size suggests, and every chunk is a paid embedding.
+    MAX_DOC_CHARS: int = 1_000_000
+    # Per caller IP (`utils/client_ip.py`), except the per-email login limit,
+    # which slows down password guessing spread over many addresses.
+    RATE_LOGIN_PER_IP_15MIN: int = 20
+    RATE_LOGIN_PER_EMAIL_HOUR: int = 50
+    RATE_REGISTER_PER_IP_HOUR: int = 10
+    # The header your hosting proxy sets to the real client address (Railway:
+    # X-Real-IP). Leave empty when nothing sits in front of the app: clients
+    # could forge it.
+    CLIENT_IP_HEADER: str = ""
     RELEVANCE_THRESHOLD: float = 0.30
     CHUNK_TOKENS: int = 450
     CHUNK_OVERLAP: int = 80
@@ -87,6 +103,10 @@ class Settings(BaseSettings):
         boot so the developer can work on the parts that are wired up. A
         half-configured *prod* box must never accept traffic.
         """
+        if self.ENV == "prod" and not self.CLIENT_IP_HEADER:
+            _log.warning(
+                "CLIENT_IP_HEADER is not set: behind a proxy, all visitors share one rate limit."
+            )
         missing = [k for k in REQUIRED_IN_PROD if not getattr(self, k)]
         if not missing:
             return self

@@ -27,7 +27,12 @@ def _point(id_: str, score: float, **payload) -> SimpleNamespace:
 
 
 def _fake_qdrant(search_mock: AsyncMock) -> SimpleNamespace:
-    return SimpleNamespace(search=search_mock)
+    """`search_mock` returns or raises per call; its list becomes `.points`."""
+
+    async def query_points(**kwargs):
+        return SimpleNamespace(points=await search_mock(**kwargs))
+
+    return SimpleNamespace(query_points=query_points)
 
 
 async def test_session_filter_always_present_on_every_search_call():

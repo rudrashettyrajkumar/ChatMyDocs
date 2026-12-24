@@ -18,6 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field, field_validator
 
 from backend.middleware.jwt_auth import get_current_user, issue_jwt
+from backend.middleware.rate_limit import check_login_email, limit_per_ip
 from backend.services.users import (
     AuthUnavailable,
     AuthUser,
@@ -30,7 +31,7 @@ from backend.services.users import (
 router = APIRouter(prefix="/auth", tags=["auth"])
 _log = logging.getLogger("docchat.api.auth")
 
-_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_EMAIL_RE = re.compile(r"^[^@\s\x00]+@[^@\s\x00]+\.[^@\s\x00]+$")
 _AUTH_UNAVAILABLE = "Sign-in temporarily unavailable. Please try again."
 
 
@@ -78,7 +79,12 @@ def _auth_response(user: AuthUser) -> AuthResponse:
     )
 
 
-@router.post("/register", response_model=AuthResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/register",
+    response_model=AuthResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(limit_per_ip("register", "RATE_REGISTER_PER_IP_HOUR", 3600))],
+)
 async def register(body: RegisterRequest) -> AuthResponse:
     try:
         user = await register_user(body.email, body.password, body.name)
@@ -95,8 +101,13 @@ async def register(body: RegisterRequest) -> AuthResponse:
     return _auth_response(user)
 
 
-@router.post("/login", response_model=AuthResponse)
+@router.post(
+    "/login",
+    response_model=AuthResponse,
+    dependencies=[Depends(limit_per_ip("login", "RATE_LOGIN_PER_IP_15MIN", 900))],
+)
 async def login(body: LoginRequest) -> AuthResponse:
+    await check_login_email(body.email)
     try:
         user = await authenticate(body.email, body.password)
     except InvalidCredentials as exc:

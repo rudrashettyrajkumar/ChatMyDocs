@@ -1,5 +1,6 @@
 """FastAPI app factory. Entrypoint: `uvicorn backend.main:app`."""
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 
@@ -7,8 +8,9 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from backend.api import auth, chat, documents, health
+from backend.middleware.body_limit import BodyLimitMiddleware
 from backend.scripts.create_collection import ensure_collection
-from backend.utils import redis_client
+from backend.utils import llm_router, redis_client
 from backend.utils.config import get_settings
 
 logging.basicConfig(level=logging.INFO)
@@ -31,12 +33,20 @@ async def _lifespan(_app: FastAPI):
         await ensure_collection()
     except Exception as exc:  # noqa: BLE001 — collection setup is not a boot gate
         _log.warning("qdrant collection setup failed", extra={"reason": repr(exc)})
+    # In the background: the slow import must not delay the health check.
+    router_warm_up = asyncio.create_task(llm_router.warm_up())
     yield
+    router_warm_up.cancel()
 
 
 def create_app() -> FastAPI:
     settings = get_settings()
     app = FastAPI(title="DocChat", version="0.1.0", lifespan=_lifespan)
+
+    # Added before CORS, so CORS wraps it and browsers can read the 413. The extra
+    # megabyte leaves room for the multipart envelope, so a file slightly over the
+    # limit still gets the friendlier message from `api/documents.py`.
+    app.add_middleware(BodyLimitMiddleware, max_bytes=(settings.MAX_DOC_MB + 1) * 1024 * 1024)
 
     # CORS: the SSE client lives on a different origin (Cloudflare Pages).
     # FRONTEND_ORIGIN is comma-separated (prod Pages domain + localhost for

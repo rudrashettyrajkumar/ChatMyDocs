@@ -13,20 +13,21 @@ import logging
 
 from fastapi import APIRouter, BackgroundTasks, Depends
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from backend.api.deps import get_tenant_id
-from backend.middleware.rate_limit import QuestionLimitExceeded, check_question_limit
+from backend.middleware.rate_limit import QuestionLimitExceeded, consume_question
 from backend.pipeline.chat_pipeline import run_chat_pipeline
 from backend.services.history import load_turns
 from backend.utils.redis_client import dc_key, get_redis
+from backend.utils.text import CleanText
 
 router = APIRouter()
 _log = logging.getLogger("docchat.api.chat")
 
 
 class ChatRequest(BaseModel):
-    question: str
+    question: CleanText = Field(min_length=1, max_length=4000)
 
 
 async def _document_filenames(session_id: str) -> list[str]:
@@ -57,7 +58,7 @@ async def chat_stream(
     session_id: str = Depends(get_tenant_id),
 ) -> StreamingResponse | JSONResponse:
     try:
-        await check_question_limit(session_id)
+        await consume_question(session_id)
     except QuestionLimitExceeded as exc:
         return JSONResponse(
             status_code=429, content={"error": "rate_limited", "detail": str(exc)}
