@@ -1,6 +1,5 @@
 """FastAPI app factory. Entrypoint: `uvicorn backend.main:app`."""
 
-import asyncio
 import logging
 from contextlib import asynccontextmanager
 
@@ -33,10 +32,13 @@ async def _lifespan(_app: FastAPI):
         await ensure_collection()
     except Exception as exc:  # noqa: BLE001 — collection setup is not a boot gate
         _log.warning("qdrant collection setup failed", extra={"reason": repr(exc)})
-    # In the background: the slow import must not delay the health check.
-    router_warm_up = asyncio.create_task(llm_router.warm_up())
+    # Before the first request, not during it: on the 0.1 CPU of a free plan this import
+    # takes about a minute, and the website shows that the server is waking.
+    try:
+        await llm_router.warm_up()
+    except Exception as exc:  # noqa: BLE001 — warm-up is an optimization, not a gate
+        _log.warning("llm warm-up failed; will load on first use", extra={"reason": repr(exc)})
     yield
-    router_warm_up.cancel()
 
 
 def create_app() -> FastAPI:

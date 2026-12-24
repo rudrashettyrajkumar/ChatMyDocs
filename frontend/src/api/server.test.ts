@@ -40,10 +40,10 @@ it('never shows the notice when the server answers at once', async () => {
   expect(seen).toEqual([])
 })
 
-it('gives up after three minutes and recovers on the next try', async () => {
+it('gives up after four minutes and recovers on the next try', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => Promise.reject(new TypeError('refused'))))
   const failed = expect(server.apiFetch('/thing')).rejects.toThrow(/not responding/)
-  await vi.advanceTimersByTimeAsync(190_000)
+  await vi.advanceTimersByTimeAsync(250_000)
   await failed
   expect(server.getServerState()).toBe('down')
   vi.stubGlobal('fetch', vi.fn(async () => ok()))

@@ -14,7 +14,7 @@ function Waking() {
       <p>
         <strong>Waking up the server…</strong> <span aria-hidden="true">{seconds}s</span>
         <br />
-        It sleeps when nobody is using it and needs about a minute. This page continues by itself.
+        It sleeps when nobody is using it and needs one to two minutes. This page continues by itself.
       </p>
     </>
   )

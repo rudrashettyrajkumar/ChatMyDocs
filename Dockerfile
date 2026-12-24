@@ -12,6 +12,8 @@ COPY requirements.lock .
 RUN pip install --no-cache-dir --require-hashes -r requirements.lock
 
 COPY backend ./backend
+# The app user cannot write bytecode, so without this every cold start compiles it again.
+RUN python -m compileall -q backend
 
 # Run as a non-root user.
 RUN useradd --create-home --uid 1000 appuser
