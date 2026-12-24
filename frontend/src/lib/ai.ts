@@ -1,6 +1,6 @@
 /** Which AI answers: the free demo (no key) or the visitor's own key.
- * The key stays in this browser: until the tab closes, or in localStorage when the
- * visitor ticks "Remember on this device". It leaves only as a header of a question. */
+ * The key is saved only in this browser: until the tab closes, or in localStorage when the
+ * visitor ticks "Remember on this device". It is sent to our server as a header of each question. */
 import catalog from '../../../backend/models.json'
 
 export type Provider = keyof typeof catalog

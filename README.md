@@ -55,8 +55,8 @@ citation-grounded answer.
   fails on a paid demo model, and a daily cap plus a limit per visitor protect the quota.
   When a model is busy, the next free one takes over.
 - **Bring your own key** — a visitor can use an OpenRouter or Groq key and choose the
-  model. The key stays in the browser and travels only with a question. Tests check that
-  it never reaches logs, Redis, Postgres or a reply.
+  model. The key is saved only in the browser, sent with each question and never stored on the
+  server. Tests check that it never reaches logs, Redis, Postgres or a reply.
 - **Local embeddings** — `bge-small-en-v1.5` (int8 ONNX, 34 MB) runs on the CPU, so
   uploading and searching need no key and have no provider quota.
 - **Injection/jailbreak guardrail** — a zero-cost regex rail runs *before* any
@@ -70,12 +70,16 @@ citation-grounded answer.
 
 ## Measured, not made up
 
-Measured against an earlier version on Railway, with paid models (`sample.pdf`, 15 pages):
+Measured on the live demo (https://docchat-98q.pages.dev) on 25 December 2026, single runs
+in a browser, on free hosting and free models:
 
 | Metric | Measured value |
 |---|---|
-| Ingest time (upload → searchable) | **~4.2s** |
-| Time-to-first-token (question → first streamed word) | **~4.2s** |
+| Sample document open and ready, server awake | **~8 s** |
+| Same, after the free server had gone to sleep | **~35 s** |
+| Question → complete, cited answer | **~2 s** |
+
+At Render's 0.1 CPU limit, simulated locally, an uploaded PDF takes about 6 s a page.
 
 (Re-run yourself: `./scripts/smoke.sh <backend-url>` prints the live upload/chat
 timeline; see `docs/CASE-STUDY.md` for the measurement method.)

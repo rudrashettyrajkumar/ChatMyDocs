@@ -46,7 +46,8 @@ per-tenant infrastructure cost.
 
 **Free models for the demo, your own key for more.** Anyone can try the demo without a
 key. The code can only send free models with the site's keys. Visitors who want another
-model enter their own OpenRouter or Groq key, which stays in their browser.
+model enter their own OpenRouter or Groq key, which is saved
+only in their browser, sent with each question and never stored on the server.
 
 ## Result
 
