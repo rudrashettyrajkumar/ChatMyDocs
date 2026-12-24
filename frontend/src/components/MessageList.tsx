@@ -4,7 +4,7 @@ import { Loader2 } from 'lucide-react'
 import type { Turn } from '../hooks/useChatStream'
 import { CitationChip } from './CitationChip'
 import { ErrorBanner } from './ErrorBanner'
-import { annotateCitations } from '../lib/citations'
+import { annotateCitations, CITATION_HREF } from '../lib/citations'
 
 type Props = {
   turns: Turn[]
@@ -15,8 +15,8 @@ type Props = {
 function markdownComponents(turnId: number, onCitationClick: Props['onCitationClick']): Components {
   return {
     a: ({ href, children }) => {
-      if (href?.startsWith('citation:')) {
-        const n = Number(href.slice('citation:'.length))
+      if (href?.startsWith(CITATION_HREF)) {
+        const n = Number(href.slice(CITATION_HREF.length))
         return <CitationChip n={n} onClick={() => onCitationClick(turnId, n)} />
       }
       return (
