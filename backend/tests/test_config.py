@@ -8,18 +8,18 @@ from backend.utils.config import REQUIRED_IN_PROD, Settings
 def test_defaults_when_env_present():
     s = Settings()
     assert s.ENV == "dev"
-    assert s.QDRANT_COLLECTION == "docchat_chunks"
+    assert s.QDRANT_COLLECTION == "docchat_chunks_384"
     assert s.MAX_CONCURRENT_LLM_CALLS == 8
     assert s.MAX_DOC_MB == 10
-    assert s.MAX_PAGES == 100
+    assert s.MAX_PAGES == 30
     assert s.MAX_DOCS_PER_SESSION == 3
     assert s.MAX_QUESTIONS_PER_DAY == 25
     assert s.MAX_UPLOADS_PER_IP_DAY == 10
-    assert s.RELEVANCE_THRESHOLD == pytest.approx(0.30)
+    assert s.RELEVANCE_THRESHOLD == pytest.approx(0.50)
     assert s.CHUNK_TOKENS == 450
     assert s.CHUNK_OVERLAP == 80
     assert s.SESSION_TTL_HOURS == 24
-    assert s.EMBED_BATCH_SIZE == 100
+    assert s.EMBED_BATCH_SIZE == 4
 
 
 def test_env_override(monkeypatch):
@@ -58,7 +58,6 @@ def test_prod_starts_without_ai_keys(monkeypatch):
         ("DEMO_ANSWERER_MODEL", "openrouter/google/gemma-4-31b-it"),  # without ":free"
         ("DEMO_REWRITER_MODEL", "groq/moonshotai/kimi-k3"),
         ("DEMO_FALLBACK_MODELS", "groq/openai/gpt-oss-20b,openrouter/openai/gpt-oss-20b"),
-        ("DEMO_EMBED_MODEL", "openrouter/google/gemini-embedding-001"),
         ("DEMO_ANSWERER_MODEL", "openai/gpt-6"),
     ],
 )

@@ -37,9 +37,8 @@ class ChatRequest(BaseModel):
     question: CleanText = Field(min_length=1, max_length=4000)
 
 
-async def _documents(session_id: str) -> list[dict[str, str]]:
-    """The session's document records, for the no-docs check, the rewriter's context
-    and the embedding models to search with.
+async def _document_filenames(session_id: str) -> list[str]:
+    """The session's uploaded filenames, for the no-docs check and rewriter context.
 
     Best-effort: a Redis outage degrades to an empty list, which routes the
     turn into the (harmless, if wrong) no-docs canned reply rather than a 500.
@@ -48,7 +47,7 @@ async def _documents(session_id: str) -> list[dict[str, str]]:
     try:
         doc_ids = await redis.smembers(dc_key("session", session_id, "docs"))
         docs = [await redis.hgetall(dc_key("doc", doc_id)) for doc_id in doc_ids]
-        return [doc for doc in docs if doc.get("filename")]
+        return [doc["filename"] for doc in docs if doc.get("filename")]
     except Exception as exc:  # noqa: BLE001 — a Redis outage must not break chat
         _log.warning("failed to load document list; degrading to empty", extra={"error": str(exc)})
         return []
@@ -69,10 +68,10 @@ async def chat_stream(
             status_code=429, content={"error": "rate_limited", "detail": str(exc)}
         )
 
-    documents = await _documents(session_id)
+    filenames = await _document_filenames(session_id)
     # Canned replies (no documents, blocked message) use no model, so they do not count.
-    if ai.demo and documents and check_input(body.question) is None:
-        await check_demo_visitor("question", client_ip(request))
+    if ai.demo and filenames and check_input(body.question) is None:
+        await check_demo_visitor(client_ip(request))
     history_turns = await load_turns(session_id)
 
     return StreamingResponse(
@@ -80,8 +79,7 @@ async def chat_stream(
             question=body.question,
             session_id=session_id,
             history_turns=history_turns,
-            filenames=[doc["filename"] for doc in documents],
-            embed_models={doc["embed_model"] for doc in documents if doc.get("embed_model")},
+            filenames=filenames,
             ai=ai,
             background_tasks=background_tasks,
         ),

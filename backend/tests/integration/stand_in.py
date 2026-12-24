@@ -1,8 +1,7 @@
 """A local HTTP server that speaks for the remote services: OpenRouter, Groq and
-Upstash.
-Everything on this side of the network runs for real in these tests: the chat and
-embedding clients, the Redis client, PDF parsing, chunking and Qdrant
-(in-memory mode)."""
+Upstash. Everything else runs for real in these tests: the chat client, the Redis client,
+PDF parsing, chunking and Qdrant (in-memory mode). Only the embedding model is replaced
+by word counts, because loading it is slow."""
 
 from __future__ import annotations
 
@@ -13,13 +12,16 @@ import re
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from backend.utils.embeddings import EMBED_DIM
+
 ANSWER = "The policy allows refunds within thirty days [1]."
 
 
-def _embedding(text: str) -> list[float]:
-    vector = [0.0] * 768
+def word_vector(text: str) -> list[float]:
+    """Texts with the same words are similar: enough to search with, and quick."""
+    vector = [0.0] * EMBED_DIM
     for word in re.findall(r"[a-z0-9]+", text.lower()):
-        vector[int(hashlib.md5(word.encode()).hexdigest(), 16) % 768] += 1.0
+        vector[int(hashlib.md5(word.encode()).hexdigest(), 16) % EMBED_DIM] += 1.0
     norm = math.sqrt(sum(x * x for x in vector)) or 1.0
     return [x / norm for x in vector]
 
@@ -42,11 +44,7 @@ class StandIn:
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 if self.path.startswith("/v1/") and outer._refused(self, body["model"]):
                     return
-                if self.path == "/v1/embeddings":
-                    texts = body["input"]
-                    data = [{"index": i, "embedding": _embedding(t)} for i, t in enumerate(texts)]
-                    self._json({"data": data})
-                elif self.path == "/v1/chat/completions":
+                if self.path == "/v1/chat/completions":
                     outer._chat(self, body)
                 elif self.path == "/pipeline":
                     self._json([{"result": outer._redis(command)} for command in body])

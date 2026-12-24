@@ -41,7 +41,6 @@ async def _run(question: str, filenames: list[str], history_turns=None, backgrou
             session_id="sess-1",
             history_turns=history_turns or [],
             filenames=filenames,
-            embed_models={"m"},
             ai=AI,
             background_tasks=bg,
         )
@@ -121,7 +120,7 @@ async def test_full_route_retrieves_and_event_order_is_tokens_then_sources_then_
     ):
         frames, bg = await _run("what was revenue growth?", ["report.pdf"])
         await bg()
-    retrieve_mock.assert_awaited_once_with(["revenue growth"], "sess-1", AI, {"m"})
+    retrieve_mock.assert_awaited_once_with(["revenue growth"], "sess-1")
     assert _event_names(frames) == ["token", "token", "token", "sources", "done"]
     assert append.await_count == 2
 

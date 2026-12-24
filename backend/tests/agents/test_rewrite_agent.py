@@ -128,7 +128,7 @@ async def test_direct_route_allows_empty_queries():
     ("status", "raised"), [(401, True), (402, True), (404, True), (429, False)]
 )
 async def test_only_what_the_visitor_must_fix_is_raised(status, raised):
-    failing = AsyncMock(side_effect=AI.error(status, "vendor/chat"))
+    failing = AsyncMock(side_effect=AI.error(status, AI.answerer[0]))
     with patch("backend.agents.rewrite_agent.llm_router.complete", failing):
         if raised:
             with pytest.raises(AIError):

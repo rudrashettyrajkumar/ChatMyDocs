@@ -6,8 +6,8 @@
   alone would not protect the server.
 * **Questions per account per day**: counted before any LLM call. Counting after
   the answer let parallel requests all pass the check.
-* **Demo mode**: calls of all visitors together per UTC day, and questions and uploads per
-  IP per day. The free limits of the provider accounts are shared by everyone.
+* **Demo mode**: calls of all visitors together per UTC day, and questions per IP
+  per day. The free limits of the provider accounts are shared by everyone.
 * **Sign-in and registration**: per IP, and per email for sign-in.
 
 If Redis is unreachable, counters fall back to this process's memory: errors
@@ -20,7 +20,6 @@ import hashlib
 import logging
 import time
 from collections.abc import Awaitable, Callable
-from typing import Literal
 
 from fastapi import HTTPException, Request, status
 
@@ -164,24 +163,20 @@ async def consume_question(session_id: str) -> None:
         )
 
 
-_INSTEAD = "Add your own OpenRouter key to continue, or look at the prepared sample."
+_INSTEAD = "Add your own API key to continue, or look at the prepared sample."
 
 
-async def take_demo_call(kind: Literal["chat", "embed"]) -> None:
+async def take_demo_call() -> None:
     """Count one call to a free model, before it is made, against today's total."""
-    settings = get_settings()
-    limit = settings.DEMO_CHAT_DAILY if kind == "chat" else settings.DEMO_EMBED_DAILY
     day = time.strftime("%Y%m%d", time.gmtime())
-    if await _hit(dc_key("demo", day, kind), _DAY_S) > limit:
+    if await _hit(dc_key("demo", day, "chat"), _DAY_S) > get_settings().DEMO_CHAT_DAILY:
         raise AIError("demo_limit", f"The free demo has reached its limit for today. {_INSTEAD}")
 
 
-async def check_demo_visitor(kind: Literal["question", "upload"], caller_ip: str) -> None:
-    """Count one demo question or upload of this address."""
-    settings = get_settings()
-    question = kind == "question"
-    limit = settings.DEMO_QUESTIONS_PER_IP_DAY if question else settings.DEMO_UPLOADS_PER_IP_DAY
-    if await _hit(dc_key("demo", kind, "ip", caller_ip), _DAY_S) > limit:
+async def check_demo_visitor(caller_ip: str) -> None:
+    """Count one demo question of this address."""
+    limit = get_settings().DEMO_QUESTIONS_PER_IP_DAY
+    if await _hit(dc_key("demo", "ip", caller_ip), _DAY_S) > limit:
         raise AIError(
-            "demo_limit", f"That was the last free demo {kind} for today ({limit}). {_INSTEAD}"
+            "demo_limit", f"You have asked today's {limit} free demo questions. {_INSTEAD}"
         )

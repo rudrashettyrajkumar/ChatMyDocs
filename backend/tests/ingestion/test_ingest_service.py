@@ -11,7 +11,6 @@ import pytest
 
 from backend.ingestion.chunker import Chunk
 from backend.ingestion.ingest_service import run_ingestion
-from backend.tests.conftest import AI
 
 _FAKE_CHUNKS = [
     Chunk(chunk_index=i, text=f"chunk-{i}", page_start=1, page_end=1, token_count=10)
@@ -48,17 +47,15 @@ def _batch_size(monkeypatch):
 
 async def test_happy_path_progress_event_sequence():
     qdrant = _fake_qdrant()
-    embed_mock = AsyncMock(side_effect=lambda texts, ai: [[0.1, 0.2] for _ in texts])
+    embed_mock = AsyncMock(side_effect=lambda texts: [[0.1, 0.2] for _ in texts])
 
     with (
         patch("backend.ingestion.ingest_service.chunk_pages", return_value=_FAKE_CHUNKS),
         patch("backend.utils.vector_store.get_qdrant", return_value=qdrant),
-        patch("backend.ingestion.ingest_service.embed", embed_mock),
+        patch("backend.ingestion.ingest_service.embed_passages", embed_mock),
     ):
         events = await _collect(
-            run_ingestion(
-                _PAGES, doc_id=_DOC_ID, filename="report.pdf", session_id="sess-1", ai=AI
-            )
+            run_ingestion(_PAGES, doc_id=_DOC_ID, filename="report.pdf", session_id="sess-1")
         )
 
     assert events == [
@@ -89,7 +86,6 @@ async def test_happy_path_progress_event_sequence():
         "page_end": 1,
         "chunk_index": 0,
         "text": "chunk-0",
-        "embed_model": AI.embed_model,
         "created_at": payload["created_at"],  # float timestamp, not asserted exactly
     }
     assert isinstance(payload["created_at"], float)
@@ -100,22 +96,22 @@ async def test_mid_embed_failure_rolls_back_and_emits_error():
 
     call_count = 0
 
-    async def _embed_fails_second_batch(texts, ai):
+    async def _embed_fails_second_batch(texts):
         nonlocal call_count
         call_count += 1
         if call_count == 1:
             return [[0.1, 0.2] for _ in texts]
-        raise AI.error(None, "m")  # both the batch call and its one retry
+        raise RuntimeError("no memory")
 
     with (
         patch("backend.ingestion.ingest_service.chunk_pages", return_value=_FAKE_CHUNKS),
         patch("backend.utils.vector_store.get_qdrant", return_value=qdrant),
-        patch("backend.ingestion.ingest_service.embed", side_effect=_embed_fails_second_batch),
+        patch(
+            "backend.ingestion.ingest_service.embed_passages", side_effect=_embed_fails_second_batch
+        ),
     ):
         events = await _collect(
-            run_ingestion(
-                _PAGES, doc_id=_DOC_ID, filename="report.pdf", session_id="sess-1", ai=AI
-            )
+            run_ingestion(_PAGES, doc_id=_DOC_ID, filename="report.pdf", session_id="sess-1")
         )
 
     assert events[:3] == [
@@ -136,24 +132,21 @@ async def test_mid_embed_failure_rolls_back_and_emits_error():
     assert condition.key == "doc_id"
     assert condition.match.value == _DOC_ID
 
-    # Embed was retried exactly once for the failing batch (2 calls: first fail + retry).
-    assert call_count == 3  # batch 1 (ok) + batch 2 (fail) + batch 2 retry (fail)
+    assert "memory" not in events[-1]["detail"]  # internals stay in the log
 
 
 async def test_upsert_failure_rolls_back_and_emits_error():
     qdrant = _fake_qdrant()
     qdrant.upsert = AsyncMock(side_effect=[None, RuntimeError("qdrant unavailable")])
-    embed_mock = AsyncMock(side_effect=lambda texts, ai: [[0.1, 0.2] for _ in texts])
+    embed_mock = AsyncMock(side_effect=lambda texts: [[0.1, 0.2] for _ in texts])
 
     with (
         patch("backend.ingestion.ingest_service.chunk_pages", return_value=_FAKE_CHUNKS),
         patch("backend.utils.vector_store.get_qdrant", return_value=qdrant),
-        patch("backend.ingestion.ingest_service.embed", embed_mock),
+        patch("backend.ingestion.ingest_service.embed_passages", embed_mock),
     ):
         events = await _collect(
-            run_ingestion(
-                _PAGES, doc_id=_DOC_ID, filename="report.pdf", session_id="sess-1", ai=AI
-            )
+            run_ingestion(_PAGES, doc_id=_DOC_ID, filename="report.pdf", session_id="sess-1")
         )
 
     assert events[-1]["stage"] == "error"

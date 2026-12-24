@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 from backend.api import auth, chat, documents, health
 from backend.middleware.body_limit import BodyLimitMiddleware
 from backend.scripts.create_collection import ensure_collection
-from backend.utils import redis_client
+from backend.utils import embeddings, redis_client
 from backend.utils.ai import AIError
 from backend.utils.config import get_settings
 from backend.utils.vector_store import get_vector_store
@@ -35,6 +35,11 @@ async def _lifespan(_app: FastAPI):
         await ensure_collection()
     except Exception as exc:  # noqa: BLE001 — collection setup is not a boot gate
         _log.warning("vector store setup failed", extra={"reason": repr(exc)})
+    # Loading the model takes seconds on a slow server: not during the first question.
+    try:
+        await embeddings.embed_questions(["warm up"])
+    except Exception as exc:  # noqa: BLE001 — sign-in and the documents list still work
+        _log.error("embedding model not available: %r", exc)
     yield
     await get_vector_store().close()
 

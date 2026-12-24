@@ -136,12 +136,12 @@ async def _start(role: str, ai: AI) -> tuple[Target, ...]:
     if role not in ROLE_TIMEOUTS:
         raise ValueError(f"unknown LLM role: {role!r}")
     if ai.demo:
-        await take_demo_call("chat")
+        await take_demo_call()
     return ai.chat(role)
 
 
 def _note(role: str, target: Target, ai: AI, status: int | None) -> AIError:
-    error = ai.error(status, target.model)
+    error = ai.error(status, target)
     _log.warning(
         "llm call failed: role=%s model=%s/%s status=%s code=%s",
         role, target.provider, target.model, status, error.code,

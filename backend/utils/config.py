@@ -40,25 +40,21 @@ class Settings(BaseSettings):
     # `python -m backend.scripts.check_models` reports retired models.
     DEMO_REWRITER_MODEL: str = "groq/openai/gpt-oss-20b"
     DEMO_ANSWERER_MODEL: str = "groq/openai/gpt-oss-120b"
-    # Comma-separated, tried in order. Keep both providers in the list, so an outage or
-    # a used-up limit of one still leaves an answer.
-    DEMO_FALLBACK_MODELS: str = "openrouter/google/gemma-4-31b-it:free,groq/openai/gpt-oss-20b"
-    # Must return 768 dimensions.
-    DEMO_EMBED_MODEL: str = "openrouter/nvidia/nemotron-3.5-embed-1b:free"
+    # Comma-separated, tried in order. Each Groq model has limits of its own, so the
+    # smaller one often still answers when the first is at its limit. OpenRouter's free
+    # models are rate-limited often; that one is for an outage of Groq.
+    DEMO_FALLBACK_MODELS: str = "groq/openai/gpt-oss-20b,openrouter/google/gemma-4-31b-it:free"
     # Optional: without them the site still works with a visitor's own key.
     OPENROUTER_API_KEY: str | None = None
     GROQ_API_KEY: str | None = None
 
-    # Calls per UTC day for all demo visitors together, counted before each call. A
-    # question makes two chat calls and one embedding call. The provider accounts are
-    # shared with HelpFlow (150 chats and 100 embeddings a day), and their free limits
-    # count per account: Groq 100 requests and 200K tokens a day per model, OpenRouter
-    # 1000 a day (50 if the account never bought $10 of credit).
+    # Model calls per UTC day for all demo visitors together, counted before each call.
+    # A question makes two. The provider accounts are shared with HelpFlow (150 calls a
+    # day), and Groq's free limits are per account and model: 100 requests and 200K tokens
+    # a day, 8K tokens a minute. An answer here uses about 5K tokens.
     DEMO_CHAT_DAILY: int = 60
-    DEMO_EMBED_DAILY: int = 50
     # Per visitor address, so that one person cannot use up the day.
     DEMO_QUESTIONS_PER_IP_DAY: int = 10
-    DEMO_UPLOADS_PER_IP_DAY: int = 4
 
     # --- Auth (self-contained email/password → our own HS256 JWT) --------
     # JWT_SECRET signs every session token; keep it long + random in prod.
@@ -73,22 +69,24 @@ class Settings(BaseSettings):
     DATABASE_URL: str | None = None  # only for pgvector
     QDRANT_URL: str | None = None
     QDRANT_API_KEY: str | None = None
-    QDRANT_COLLECTION: str = "docchat_chunks"
+    QDRANT_COLLECTION: str = "docchat_chunks_384"  # 384 = the embedding dimension
     UPSTASH_URL: str | None = None
     UPSTASH_TOKEN: str | None = None
 
     # --- Tunables (ARCHITECTURE §7/§9, spec E1 Req 1) ---------------------
+    LOCAL_MODEL_DIR: str = "models"  # the image ships the model (Dockerfile)
     MAX_CONCURRENT_LLM_CALLS: int = 8
     MAX_DOC_MB: int = 10
-    MAX_PAGES: int = 100
+    # At 0.1 CPU (free hosting) a page takes about 6 seconds to embed, so 30 take 3 minutes.
+    MAX_PAGES: int = 30
     MAX_DOCS_PER_SESSION: int = 3
     MAX_QUESTIONS_PER_DAY: int = 25
     MAX_UPLOADS_PER_IP_DAY: int = 10
     # The longest answer, reasoning included. It protects the visitor's credit.
     MAX_ANSWER_TOKENS: int = 2000
     # Text extracted from one PDF. A small file can expand to far more text than
-    # its size suggests, and the visitor pays for every chunk.
-    MAX_DOC_CHARS: int = 1_000_000
+    # its size suggests, and every chunk costs CPU time.
+    MAX_DOC_CHARS: int = 150_000
     # Per caller IP (`utils/client_ip.py`), except the per-email login limit,
     # which slows down password guessing spread over many addresses.
     RATE_LOGIN_PER_IP_15MIN: int = 20
@@ -98,14 +96,17 @@ class Settings(BaseSettings):
     # CF-Connecting-IP, Railway: X-Real-IP). Leave empty when nothing sits in
     # front of the app: clients could forge it.
     CLIENT_IP_HEADER: str = ""
-    RELEVANCE_THRESHOLD: float = 0.30
+    # Below it, the model is told that the passages may not answer the question. Measured
+    # with the local embedding model on 3 documents: at 0.50, 3 of 35 answerable questions
+    # score below it, and 8 of 29 others above it.
+    RELEVANCE_THRESHOLD: float = 0.50
     CHUNK_TOKENS: int = 450
     CHUNK_OVERLAP: int = 80
     # The rolling window for the per-day question quota (the "day" in
     # MAX_QUESTIONS_PER_DAY). Since auth landed, accounts and their documents
     # persist indefinitely; this no longer governs data expiry.
     SESSION_TTL_HOURS: int = 24
-    EMBED_BATCH_SIZE: int = 100
+    EMBED_BATCH_SIZE: int = 4  # small, so that slow servers show progress
 
     @property
     def demo_fallbacks(self) -> list[str]:
@@ -117,8 +118,6 @@ class Settings(BaseSettings):
 
         chat = [self.DEMO_REWRITER_MODEL, self.DEMO_ANSWERER_MODEL, *self.demo_fallbacks]
         paid = [name for name in chat if not is_free(*name.partition("/")[::2])]
-        if not is_free("openrouter", self.DEMO_EMBED_MODEL.removeprefix("openrouter/")):
-            paid.append(self.DEMO_EMBED_MODEL)
         if paid:
             raise ValueError(f"The demo may only use free models, not: {', '.join(paid)}")
         return self

@@ -43,28 +43,27 @@ def demo_models(settings: Settings, provider: str) -> list[dict[str, str]]:
     names = {
         settings.DEMO_REWRITER_MODEL,
         settings.DEMO_ANSWERER_MODEL,
-        settings.DEMO_EMBED_MODEL,
         *settings.demo_fallbacks,
     }
     prefix = f"{provider}/"
     return [{"id": n.removeprefix(prefix), "note": "free"} for n in names if n.startswith(prefix)]
 
 
-async def _live(provider: str, *paths: str, key: str | None = None) -> dict[str, Any]:
+async def _live(provider: str, key: str | None = None) -> dict[str, Any]:
     headers = {"Authorization": f"Bearer {key}"} if key else {}
     async with httpx.AsyncClient(timeout=20.0, headers=headers) as client:
-        replies = await asyncio.gather(*(client.get(BASE_URLS[provider] + p) for p in paths))
-    return {m["id"]: m for reply in replies for m in reply.raise_for_status().json()["data"]}
+        reply = await client.get(f"{BASE_URLS[provider]}/models")
+    return {m["id"]: m for m in reply.raise_for_status().json()["data"]}
 
 
 async def main() -> int:
     settings, today = get_settings(), date.today()
-    live = await _live("openrouter", "/models", "/embeddings/models")
-    suggested = CATALOG["chat"] + CATALOG["embed"] + demo_models(settings, "openrouter")
+    live = await _live("openrouter")
+    suggested = CATALOG["openrouter"] + demo_models(settings, "openrouter")
     found = problems(suggested, live, today)
     if settings.GROQ_API_KEY:
-        live = await _live("groq", "/models", key=settings.GROQ_API_KEY)
-        found += problems(demo_models(settings, "groq"), live, today)
+        live = await _live("groq", settings.GROQ_API_KEY)
+        found += problems(CATALOG["groq"] + demo_models(settings, "groq"), live, today)
     else:
         print("Groq models not checked: GROQ_API_KEY is not set.")
     print("\n".join(sorted(set(found))) if found else "Every checked model is available.")

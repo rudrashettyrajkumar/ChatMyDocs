@@ -12,6 +12,7 @@ of asserting fuzzy bounds.
 import pytest
 
 from backend.ingestion.chunker import Chunk, chunk_pages, count_tokens
+from backend.utils.config import get_settings
 
 # Sixteen distinct single-`cl100k_base`-token words (verified via `enc.encode`).
 _W = ["cat", "dog", "bird", "fish", "lion", "wolf", "bear", "deer", "fox", "hawk",
@@ -29,8 +30,6 @@ def _small_budget(monkeypatch):
     chunk boundaries with a handful of words."""
     monkeypatch.setenv("CHUNK_TOKENS", "10")
     monkeypatch.setenv("CHUNK_OVERLAP", "3")
-    from backend.utils.config import get_settings
-
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
@@ -74,13 +73,15 @@ def test_page_break_and_overlap_straddle_pages():
 
 def test_oversized_paragraph_hard_splits_on_raw_token_windows():
     """A single 25-token paragraph (no blank lines) with a 10-token budget must
-    be hard-split into three windows, then packed+overlapped like any other
+    be hard-split into windows of 7 (budget minus overlap), then packed+overlapped like any other
     unit. Every source word survives, in order, across the chunks."""
     text = " ".join(_W25)  # 25 tokens, well over the 10-token budget
 
     chunks = chunk_pages([(1, text)])
 
-    assert len(chunks) == 3
+    assert len(chunks) == 4
+    assert all(c.token_count <= 10 for c in chunks)
+    assert all("\n" not in c.text for c in chunks)  # one paragraph stays one
     # Every chunk stays on the single source page.
     assert all(c.page_start == 1 and c.page_end == 1 for c in chunks)
     # No mid-word cut: every word from every chunk is one of the source words.
@@ -108,3 +109,16 @@ def test_chunk_index_is_sequential():
     pages = [(1, f"{' '.join(_W[0:5])}\n\n{' '.join(_W[5:10])}"), (2, " ".join(_W[10:15]))]
     chunks = chunk_pages(pages)
     assert [c.chunk_index for c in chunks] == list(range(len(chunks)))
+
+
+def test_a_long_paragraph_is_not_repeated_whole_in_the_next_chunk(monkeypatch):
+    """Regression: PDFs without blank lines give one paragraph per page, and every page
+    came back complete in the next chunk."""
+    monkeypatch.setenv("CHUNK_TOKENS", "100")
+    monkeypatch.setenv("CHUNK_OVERLAP", "10")
+    get_settings.cache_clear()
+    pages = [(n, f"page{n} " + "word " * 80) for n in (1, 2, 3)]
+    chunks = chunk_pages(pages)
+    assert [(c.page_start, c.page_end) for c in chunks] == [(1, 1), (1, 2), (2, 3)]
+    assert all("page1" not in c.text for c in chunks[1:])
+    assert all(c.token_count <= 100 for c in chunks)

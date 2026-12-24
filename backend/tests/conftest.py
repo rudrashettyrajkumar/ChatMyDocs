@@ -8,7 +8,7 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.utils.ai import EMBED_MODELS, own_ai
+from backend.utils.ai import own_ai
 from backend.utils.llm_router import _Failed
 
 # A full set of required env vars so `create_app()` never warns/fails during
@@ -25,9 +25,9 @@ _TEST_ENV = {
 }
 
 
-#: What the website sends with every upload and question.
+#: What the website sends with every question.
 AI_KEY = "sk-or-v1-0123456789abcdefSECRET"
-AI = own_ai(AI_KEY, "vendor/chat", EMBED_MODELS[0])
+AI = own_ai(AI_KEY, "vendor/chat")
 
 
 def bearer(sub: str | None = None) -> dict[str, str]:
@@ -91,7 +91,7 @@ def client(app):
 
 
 class _LLMCallGuard:
-    """Counts requests to any model. `call_count` stays 0 on a path that must never
+    """Counts requests to any chat model. `call_count` stays 0 on a path that must never
     touch one (e.g. the guardrail rail)."""
 
     def __init__(self) -> None:
@@ -100,11 +100,10 @@ class _LLMCallGuard:
 
 @pytest.fixture
 def assert_no_llm_calls():
-    """Count every request to a chat or embedding model and yield the counter.
+    """Count every request to a chat model and yield the counter.
 
-    `llm_router._post` and `embeddings._embed_batch` are the only two places that
-    contact one. The stubs fail instead of raising a test error, so a swallowing
-    try/except can't hide the call from the count.
+    `llm_router._post` is the only place that contacts one. The stub fails instead of
+    raising a test error, so a swallowing try/except can't hide the call from the count.
     """
     guard = _LLMCallGuard()
 
@@ -113,12 +112,5 @@ def assert_no_llm_calls():
         raise _Failed(None)
         yield  # pragma: no cover - makes this an async generator function
 
-    async def _embed(*args, **kwargs):
-        guard.call_count += 1
-        raise AI.error(None, "vendor/embed")
-
-    with (
-        patch("backend.utils.llm_router._post", _chat),
-        patch("backend.utils.embeddings._embed_batch", _embed),
-    ):
+    with patch("backend.utils.llm_router._post", _chat):
         yield guard

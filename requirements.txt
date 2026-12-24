@@ -1,5 +1,5 @@
 # Runtime: direct dependencies only (featherweight container: no torch, no
-# sentence-transformers; embeddings and LLMs are external APIs). The image and CI
+# sentence-transformers). LLMs are external APIs; a small embedding model runs on the CPU. The image and CI
 # install the lock files. After editing this file or requirements-dev.txt, run
 # scripts/lock.sh.
 fastapi==0.139.0
@@ -11,4 +11,7 @@ pydantic-settings==2.14.2
 python-multipart==0.0.37
 pymupdf>=1.26,<2
 tiktoken==0.14.0
+onnxruntime~=1.27         # the embedding model, see backend/utils/local_embeddings.py
+tokenizers<1
+numpy>=2,<3
 PyJWT==2.15.1             # HS256 JWT minting/verification (auth)

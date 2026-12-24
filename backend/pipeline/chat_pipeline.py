@@ -26,7 +26,7 @@ Ambiguity calls (spec doesn't say, smallest reasonable choice):
 from __future__ import annotations
 
 import logging
-from collections.abc import AsyncIterator, Collection
+from collections.abc import AsyncIterator
 
 from fastapi import BackgroundTasks
 
@@ -82,7 +82,6 @@ async def run_chat_pipeline(
     session_id: str,
     history_turns: list[dict[str, str]],
     filenames: list[str],
-    embed_models: Collection[str],
     ai: AI,
     background_tasks: BackgroundTasks,
 ) -> AsyncIterator[str]:
@@ -122,7 +121,7 @@ async def run_chat_pipeline(
         # STEP 3/4 — retrieval, skipped entirely for route=direct.
         low_relevance = False
         if rewrite_result.route != "direct":
-            result = await retrieve(rewrite_result.queries, session_id, ai, embed_models)
+            result = await retrieve(rewrite_result.queries, session_id)
             chunks, low_relevance = result.chunks, result.low_relevance
 
         # STEP 5 — streamed, cited answer.

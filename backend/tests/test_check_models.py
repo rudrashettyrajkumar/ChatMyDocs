@@ -24,5 +24,4 @@ def test_reports_missing_withdrawn_and_no_longer_free_models():
 def test_every_demo_model_is_checked_at_its_provider():
     checked = {p: {m["id"] for m in demo_models(Settings(), p)} for p in ("groq", "openrouter")}
     assert checked["groq"] == {"openai/gpt-oss-120b", "openai/gpt-oss-20b"}
-    assert all(name.endswith(":free") for name in checked["openrouter"])
-    assert len(checked["openrouter"]) == 2
+    assert checked["openrouter"] == {"google/gemma-4-31b-it:free"}

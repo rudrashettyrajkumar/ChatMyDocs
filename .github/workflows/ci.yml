@@ -68,6 +68,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker build -t docchat .
+      - name: The shipped model works offline and gives the saved sample vectors
+        run: >-
+          docker run --rm --network none -v "$PWD/frontend:/app/frontend:ro" docchat
+          python -m backend.scripts.build_sample --check
       - name: The image starts and answers
         run: |
           docker run -d --name app -p 8000:8000 docchat

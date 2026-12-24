@@ -3,10 +3,13 @@
 * **Demo**, the default: the server's own Groq and OpenRouter keys, with free models only.
   `Target.check` refuses to send anything else with a server key, whatever the settings
   say, so the demo cannot cost money. Daily caps are in `middleware/rate_limit.py`.
-* **Own key**: the visitor's OpenRouter key and models, sent as headers with each upload
-  and question. It is never stored: not in Redis, not in the vector store, not in logs or
-  error messages. It lives in an `AI` for as long as the request runs, and nothing falls
+* **Own key**: the visitor's OpenRouter or Groq key and model, sent as headers with each
+  question. It is never stored: not in Redis, not in the vector store, not in logs or error
+  messages. It lives in an `AI` for as long as the request runs, and nothing falls
   back from it to a server key.
+
+Documents and questions are embedded on this server (`embeddings.py`), so uploading and
+searching need no key at all.
 
 What went wrong at a provider is reported by status code only. Its error text is dropped,
 because providers sometimes repeat part of the key in it.
@@ -35,9 +38,12 @@ GROQ_FREE = frozenset({"openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.
 CATALOG: dict[str, list[dict[str, str]]] = json.loads(
     (Path(__file__).resolve().parents[1] / "models.json").read_text(encoding="utf-8")
 )
-EMBED_MODELS = tuple(model["id"] for model in CATALOG["embed"])
 
-_KEY = re.compile(r"sk-or-[A-Za-z0-9_-]{8,250}")
+#: Which provider a key belongs to. The first name is for messages.
+_KEYS = {
+    "openrouter": ("OpenRouter", re.compile(r"sk-or-[A-Za-z0-9_-]{8,250}")),
+    "groq": ("Groq", re.compile(r"gsk_[A-Za-z0-9_-]{8,250}")),
+}
 _MODEL = re.compile(r"[A-Za-z0-9~][\w.~-]{0,60}/[\w.:-]{1,100}", re.ASCII)
 
 
@@ -53,7 +59,7 @@ class AIError(RuntimeError):
 
 #: Repeating the call cannot help: the visitor has to change something first.
 NEEDS_VISITOR = frozenset(
-    {"invalid_key", "no_credit", "model_unavailable", "demo_limit", "demo_off", "own_key_needed"}
+    {"invalid_key", "no_credit", "model_unavailable", "demo_limit", "demo_off"}
 )
 
 
@@ -100,46 +106,36 @@ class AI:
     demo: bool
     rewriter: tuple[Target, ...]
     answerer: tuple[Target, ...]
-    embed_model: str  # for new uploads
-    embed_key: str = field(repr=False)
 
     def chat(self, role: str) -> tuple[Target, ...]:
         return self.rewriter if role == "rewriter" else self.answerer
 
-    def embedder(self, model: str) -> Target:
-        if self.demo and not is_free("openrouter", model):
-            raise AIError(
-                "own_key_needed",
-                f"A document here was prepared with {model}, which needs your own key. Add "
-                "your key, or delete that document and upload it again.",
-            )
-        return Target("openrouter", model, self.embed_key)
-
-    def error(self, status: int | None, model: str) -> AIError:
+    def error(self, status: int | None, target: Target) -> AIError:
         """The visitor's message for a provider status (None: no usable answer)."""
         if self.demo:
             return AIError(
                 "demo_busy",
                 "The free AI models are busy right now. Wait a minute and try again, use your "
-                "own OpenRouter key, or look at the prepared sample.",
+                "own API key, or look at the prepared sample.",
             )
+        provider, model = _KEYS[target.provider][0], target.model
         if status == 401:
             return AIError(
                 "invalid_key",
-                "OpenRouter did not accept your API key. Check it, or create a new one at "
-                "openrouter.ai/keys.",
+                f"{provider} did not accept your API key. Check it, or create a new one.",
             )
         if status in (402, 403):
             return AIError(
                 "no_credit",
-                f"Your OpenRouter key cannot pay for {model}: its credit or limit is used up. "
-                "Add credit at openrouter.ai, or choose a free model.",
+                f"Your {provider} key cannot pay for {model}: its credit or limit is used up. "
+                "Add credit, or choose a free model.",
             )
         if status in (400, 404):
             return AIError(
                 "model_unavailable",
-                f"OpenRouter cannot run {model} for your key. Choose another model. Free "
-                "models may also need to be allowed at openrouter.ai/settings/privacy.",
+                f"{provider} cannot run {model} for your key. Choose another model. Free "
+                "OpenRouter models may also need to be allowed at "
+                "openrouter.ai/settings/privacy.",
             )
         if status == 429:
             return AIError(
@@ -152,9 +148,16 @@ class AI:
         )
 
 
-def own_ai(key: str, chat_model: str, embed_model: str) -> AI:
-    chat = (Target("openrouter", chat_model, key),)
-    return AI(demo=False, rewriter=chat, answerer=chat, embed_model=embed_model, embed_key=key)
+def own_ai(key: str, model: str = "") -> AI:
+    """The provider follows from the key; without a model, its first suggestion is used."""
+    for provider, (_, pattern) in _KEYS.items():
+        if pattern.fullmatch(key):
+            target = (Target(provider, model or CATALOG[provider][0]["id"], key),)
+            return AI(demo=False, rewriter=target, answerer=target)
+    raise AIError(
+        "invalid_key",
+        "This is not an OpenRouter or Groq API key. They start with sk-or- and gsk_.",
+    )
 
 
 def demo_ai() -> AI:
@@ -167,19 +170,13 @@ def demo_ai() -> AI:
         return tuple(Target(p, model, keys[p]) for p, model in split if keys.get(p))
 
     rewriter, answerer = chain(settings.DEMO_REWRITER_MODEL), chain(settings.DEMO_ANSWERER_MODEL)
-    if not answerer or not keys["openrouter"]:
+    if not rewriter or not answerer:
         raise AIError(
             "demo_off",
-            "The free demo is switched off. Add your own OpenRouter key, or look at the "
-            "prepared sample.",
+            "The free demo is switched off. Add your own API key, or look at the prepared "
+            "sample.",
         )
-    return AI(
-        demo=True,
-        rewriter=rewriter,
-        answerer=answerer,
-        embed_model=settings.DEMO_EMBED_MODEL.removeprefix("openrouter/"),
-        embed_key=keys["openrouter"],
-    )
+    return AI(demo=True, rewriter=rewriter, answerer=answerer)
 
 
 def request_ai(request: Request) -> AI:
@@ -188,15 +185,7 @@ def request_ai(request: Request) -> AI:
     key = request.headers.get("x-ai-key", "").strip()
     if not key:
         return demo_ai()
-    if not _KEY.fullmatch(key):
-        raise AIError(
-            "invalid_key", "This is not an OpenRouter API key. OpenRouter keys start with sk-or-."
-        )
-    chat = request.headers.get("x-ai-model", "").strip() or CATALOG["chat"][0]["id"]
-    embed = request.headers.get("x-ai-embed-model", "").strip() or EMBED_MODELS[0]
-    if not _MODEL.fullmatch(chat):
-        raise AIError("invalid_model", "This is not a valid OpenRouter model name.")
-    if embed not in EMBED_MODELS:
-        # The table holds vectors of one size, which only these models are known to return.
-        raise AIError("invalid_model", "This model cannot be used to search documents.")
-    return own_ai(key, chat, embed)
+    model = request.headers.get("x-ai-model", "").strip()
+    if model and not _MODEL.fullmatch(model):
+        raise AIError("invalid_model", "This is not a valid model name.")
+    return own_ai(key, model)
