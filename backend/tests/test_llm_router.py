@@ -3,30 +3,46 @@
 import pytest
 
 from backend.utils.config import Settings
-from backend.utils.llm_router import ROLE_TIMEOUTS, _build_model_list, _check_role, _key_for
+from backend.utils.llm_router import (
+    ROLE_TIMEOUTS,
+    _build_fallbacks,
+    _build_model_list,
+    _check_role,
+    _key_for,
+)
 
 
-def test_build_model_list_has_primary_then_groq_fallback_per_role(monkeypatch):
-    monkeypatch.setenv("OPENROUTER_API_KEY", "or-key")
-    monkeypatch.setenv("GROQ_API_KEY", "groq-key")
-    s = Settings()
-    model_list = _build_model_list(s)
+def _groups(s: Settings) -> dict[str, list[str]]:
+    groups: dict[str, list[str]] = {}
+    for dep in _build_model_list(s):
+        groups.setdefault(dep["model_name"], []).append(dep["litellm_params"]["model"])
+    return groups
 
-    rewriter_deps = [d for d in model_list if d["model_name"] == "rewriter"]
-    answerer_deps = [d for d in model_list if d["model_name"] == "answerer"]
 
-    assert len(rewriter_deps) == 2
-    assert rewriter_deps[0]["litellm_params"]["model"] == s.REWRITER_MODEL
-    assert rewriter_deps[1]["litellm_params"]["model"] == "groq/llama-3.3-70b-versatile"
+def test_primary_and_fallback_are_separate_groups():
+    """One shared group would mean load balancing, not failover."""
+    s = Settings(OPENROUTER_API_KEY="or-key", GROQ_API_KEY="groq-key")
+    assert _groups(s) == {
+        "rewriter": [s.REWRITER_MODEL],
+        "rewriter-fallback": [s.FALLBACK_MODEL],
+        "answerer": [s.ANSWERER_MODEL],
+        "answerer-fallback": [s.FALLBACK_MODEL],
+    }
+    assert _build_fallbacks(s) == [
+        {"rewriter": ["rewriter-fallback"]},
+        {"answerer": ["answerer-fallback"]},
+    ]
 
-    assert len(answerer_deps) == 2
-    assert answerer_deps[0]["litellm_params"]["model"] == s.ANSWERER_MODEL
-    assert answerer_deps[1]["litellm_params"]["model"] == "groq/llama-3.3-70b-versatile"
+
+def test_no_fallback_without_its_provider_key():
+    s = Settings(OPENROUTER_API_KEY="or-key", GROQ_API_KEY=None)
+    assert set(_groups(s)) == {"rewriter", "answerer"}
+    assert _build_fallbacks(s) == []
 
 
 def test_key_for_picks_provider_credential():
     s = Settings(OPENROUTER_API_KEY="or-key", GROQ_API_KEY="groq-key")
-    assert _key_for("groq/llama-3.3-70b-versatile", s) == "groq-key"
+    assert _key_for("groq/openai/gpt-oss-120b", s) == "groq-key"
     assert _key_for("openrouter/google/gemini-3-flash-preview", s) == "or-key"
 
 
