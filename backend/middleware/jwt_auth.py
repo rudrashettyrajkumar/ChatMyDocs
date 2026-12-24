@@ -20,9 +20,9 @@ import logging
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
+import jwt
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from jose import JWTError, jwt
 
 from backend.services.users import AuthUnavailable, AuthUser, load_user
 from backend.utils.config import get_settings
@@ -63,10 +63,15 @@ def _unauthorized() -> HTTPException:
 
 def _decode(token: str) -> dict[str, Any]:
     try:
-        return jwt.decode(token, _secret(), algorithms=[JWT_ALGORITHM])
-    except JWTError as exc:
+        return jwt.decode(
+            token,
+            _secret(),
+            algorithms=[JWT_ALGORITHM],
+            options={"require": ["exp", "sub"]},
+        )
+    except jwt.PyJWTError as exc:
         # Bad signature, malformed token, and expiry are all auth failures
-        # (ExpiredSignatureError is a JWTError subclass), never server errors.
+        # (ExpiredSignatureError is a PyJWTError subclass), never server errors.
         _log.info("jwt rejected", extra={"reason": repr(exc)})
         raise _unauthorized() from exc
 
