@@ -7,6 +7,7 @@ import pytest
 
 from backend.agents.answer_agent import cited_sources, stream_answer
 from backend.agents.retrieval_agent import RetrievedChunk
+from backend.tests.conftest import AI
 from backend.utils.guardrails import GuardrailTripped
 
 _CHUNKS = [
@@ -53,7 +54,7 @@ def test_cited_sources_shapes_pages_and_snippet():
     assert by_n[1]["score"] == 0.81
 
 
-def test_cited_sources_snippet_truncated_to_300_chars():
+def test_cited_sources_carry_the_whole_passage_up_to_a_limit():
     long_chunk = RetrievedChunk(
         n=1,
         id="pt-x",
@@ -61,12 +62,12 @@ def test_cited_sources_snippet_truncated_to_300_chars():
         filename="x.pdf",
         page_start=1,
         page_end=1,
-        text="a" * 500,
+        text="a" * 9000,
         score=0.9,
         citation_label="x.pdf, p.1",
     )
     sources = cited_sources([long_chunk], "[1]")
-    assert len(sources[0]["snippet"]) == 300
+    assert len(sources[0]["snippet"]) == 6000
 
 
 async def _fake_tokens(*parts: str):
@@ -79,7 +80,7 @@ async def test_stream_answer_yields_router_tokens_through_guard():
         "backend.agents.answer_agent.llm_router.stream",
         return_value=_fake_tokens("The ", "answer ", "is ", "42 [1]."),
     ) as mock_stream:
-        out = [tok async for tok in stream_answer(_CHUNKS, [], "what is it?", False)]
+        out = [tok async for tok in stream_answer(_CHUNKS, [], "what is it?", False, AI)]
     assert "".join(out) == "The answer is 42 [1]."
     assert mock_stream.call_args.args[0] == "answerer"
 
@@ -91,7 +92,7 @@ async def test_stream_answer_propagates_router_failure():
 
     with patch("backend.agents.answer_agent.llm_router.stream", side_effect=_boom):
         with pytest.raises(TimeoutError):
-            async for _ in stream_answer(_CHUNKS, [], "q", False):
+            async for _ in stream_answer(_CHUNKS, [], "q", False, AI):
                 pass
 
 
@@ -101,5 +102,5 @@ async def test_stream_answer_propagates_guardrail_trip_on_leaked_marker():
         return_value=_fake_tokens("safe start ", "[CONTEXT] leaking"),
     ):
         with pytest.raises(GuardrailTripped):
-            async for _ in stream_answer(_CHUNKS, [], "q", False):
+            async for _ in stream_answer(_CHUNKS, [], "q", False, AI):
                 pass

@@ -1,7 +1,6 @@
 """Answer agent — streamed, cited reply (ARCHITECTURE §3.2 step 5, §6; spec E4 Req 3).
 
-Streams through the `answerer` LiteLLM role (llm_router: OpenRouter → Groq
-failover, 20s first-token timeout — ROLE_TIMEOUTS), wrapped in
+Streams through the `answerer` role of `llm_router`, wrapped in
 `guardrails.guard_stream()` so a leaked prompt-block marker cuts the stream
 before it reaches the client (E1's output rail).
 
@@ -20,10 +19,15 @@ from collections.abc import AsyncIterator
 
 from backend.agents.retrieval_agent import RetrievedChunk
 from backend.utils import llm_router, prompt_assembly
+from backend.utils.ai import AI
+from backend.utils.config import get_settings
 from backend.utils.guardrails import guard_stream
 
 # Matches citation markers the model emits inline, e.g. "...30 days [1][3]."
 _CITATION_RE = re.compile(r"\[(\d+)\]")
+# The whole passage, so the reader can find the cited sentence in it. Only a chunk of
+# unusual text is longer than this.
+_PASSAGE_CHARS = 6000
 
 
 def stream_answer(
@@ -31,13 +35,15 @@ def stream_answer(
     history: list[dict[str, str]],
     question: str,
     low_relevance: bool,
+    ai: AI,
 ) -> AsyncIterator[str]:
     """Guarded answer token stream for the assembled prompt (spec Req 2/3).
 
     Any router/provider failure or `GuardrailTripped` propagates to the caller.
     """
     messages = prompt_assembly.build_messages(chunks, history, question, low_relevance)
-    return guard_stream(llm_router.stream("answerer", messages))
+    limit = get_settings().MAX_ANSWER_TOKENS
+    return guard_stream(llm_router.stream("answerer", messages, ai, max_tokens=limit))
 
 
 def _pages(chunk: RetrievedChunk) -> str:
@@ -62,7 +68,7 @@ def cited_sources(chunks: list[RetrievedChunk], answer_text: str) -> list[dict[s
             "doc_id": chunk.doc_id,
             "filename": chunk.filename,
             "pages": _pages(chunk),
-            "snippet": chunk.text[:300],
+            "snippet": chunk.text[:_PASSAGE_CHARS],
             "score": chunk.score,
             "cited": chunk.n in cited_numbers,
         }

@@ -1,8 +1,4 @@
-"""The whole app with nothing mocked in-process (see `stand_in.py`).
-
-The unit tests replaced the LLM router, so they stayed green while half of all
-answers failed in reality. These run the real libraries.
-"""
+"""The whole app with nothing mocked in-process (see `stand_in.py`)."""
 
 from __future__ import annotations
 
@@ -17,8 +13,10 @@ import pytest
 from fastapi.testclient import TestClient
 from qdrant_client import AsyncQdrantClient
 
-from backend.tests.integration.stand_in import ANSWER, StandIn
+from backend.tests.conftest import AI, AI_KEY
+from backend.tests.integration.stand_in import StandIn
 from backend.utils import embeddings, llm_router, qdrant_client, redis_client
+from backend.utils.ai import BASE_URLS, CATALOG, EMBED_MODELS, AIError, demo_ai, own_ai
 from backend.utils.config import get_settings
 
 _PASSWORD = "password123"
@@ -46,21 +44,11 @@ def world(request, monkeypatch):
         monkeypatch.setenv("DATABASE_URL", _POSTGRES)
     monkeypatch.setenv("UPSTASH_URL", remote.url)
     get_settings.cache_clear()
-    monkeypatch.setattr(embeddings, "_OPENROUTER_BASE", f"{remote.url}/v1")
+    for provider in BASE_URLS:
+        monkeypatch.setitem(BASE_URLS, provider, f"{remote.url}/v1")
     monkeypatch.setattr(qdrant_client, "_client", AsyncQdrantClient(":memory:"))
     monkeypatch.setattr(redis_client, "_redis", None)
-    monkeypatch.setattr(llm_router, "_router", None)
     monkeypatch.setattr(llm_router, "_semaphore", None)
-
-    real_model_list = llm_router._build_model_list
-
-    def local_model_list(settings):
-        models = real_model_list(settings)
-        for model in models:
-            model["litellm_params"]["api_base"] = f"{remote.url}/v1"
-        return models
-
-    monkeypatch.setattr(llm_router, "_build_model_list", local_model_list)
 
     from backend.main import create_app
 
@@ -85,7 +73,7 @@ def _pdf(*pages: str, password: str | None = None) -> bytes:
 def _sign_up(client, email: str) -> dict[str, str]:
     resp = client.post("/auth/register", json={"email": email, "password": _PASSWORD})
     assert resp.status_code == 201, resp.text
-    return {"Authorization": f"Bearer {resp.json()['access_token']}"}
+    return {"Authorization": f"Bearer {resp.json()['access_token']}", "X-AI-Key": AI_KEY}
 
 
 def _upload(client, headers, data: bytes):
@@ -132,46 +120,184 @@ def test_upload_ask_cite_and_delete(world):
     assert world.get("/documents", headers=alice).json() == []
 
 
-def test_healthy_primary_serves_every_answer(world):
-    """Regression: both models shared one group, so LiteLLM load-balanced and sent
-    a large share of normal traffic to the fallback, where streams then failed."""
-    primary = get_settings().ANSWERER_MODEL.removeprefix("openrouter/")
-
-    async def ask_many():
-        messages = [{"role": "user", "content": "hi"}]
-        return [
-            "".join([t async for t in llm_router.stream("answerer", messages)]) for _ in range(20)
-        ]
-
-    assert asyncio.run(ask_many()) == [ANSWER] * 20
-    assert set(world.remote.models_called) == {primary}
+def test_the_visitor_chooses_the_models_and_pays_with_their_own_key(world):
+    chosen = {"X-AI-Model": "openai/gpt-oss-120b", "X-AI-Embed-Model": EMBED_MODELS[1]}
+    alice = _sign_up(world, "alice@example.com") | chosen
+    _upload(world, alice, _pdf(_POLICY))
+    assert _ask(world, alice)["last"] == "done"
+    assert world.remote.models_called == ["openai/gpt-oss-120b"] * 2  # rewrite, answer
+    assert world.remote.chat_requests[-1]["reasoning"] == {"effort": "low"}
+    assert world.remote.chat_requests[-1]["max_tokens"] == get_settings().MAX_ANSWER_TOKENS
+    assert {key for _, key in world.remote.calls} == {AI_KEY}
 
 
-def test_fallback_answers_when_the_primary_is_down(world):
+@_both_stores
+def test_changing_the_search_model_keeps_older_documents_searchable(world):
+    alice = _sign_up(world, "alice@example.com")
+    first, second = ({**alice, "X-AI-Embed-Model": model} for model in EMBED_MODELS[:2])
+    _upload(world, first, _pdf(_POLICY))
+    _upload(world, second, _pdf("Oak desks are delivered within nine days. " * 8))
+    passages = json.dumps(_sources(_ask(world, second)))
+    assert "refunds within thirty days" in passages
+    assert "Oak desks" in passages
+
+
+def _demo(headers: dict[str, str]) -> dict[str, str]:
+    return {k: v for k, v in headers.items() if k != "X-AI-Key"}
+
+
+def test_demo_uses_the_server_keys_with_free_models_only(world):
+    guest = _demo(_sign_up(world, "guest@example.com"))
+    assert '"stage": "ready"' in _upload(world, guest, _pdf(_POLICY)).text
+    answer = _ask(world, guest)
+    assert answer["last"] == "done"
+    assert any(source["cited"] for source in _sources(answer))
     settings = get_settings()
-    world.remote.failing = {
-        settings.ANSWERER_MODEL.removeprefix("openrouter/"),
-        settings.REWRITER_MODEL.removeprefix("openrouter/"),
-    }
+    assert world.remote.calls == [
+        ("nvidia/nemotron-3.5-embed-1b:free", settings.OPENROUTER_API_KEY),
+        ("openai/gpt-oss-20b", settings.GROQ_API_KEY),
+        ("nvidia/nemotron-3.5-embed-1b:free", settings.OPENROUTER_API_KEY),
+        ("openai/gpt-oss-120b", settings.GROQ_API_KEY),
+    ]
+
+
+def test_demo_moves_to_the_next_free_model(world):
+    guest = _demo(_sign_up(world, "guest@example.com"))
+    _upload(world, guest, _pdf(_POLICY))
+    world.remote.failing = {"openai/gpt-oss-20b": 429, "openai/gpt-oss-120b": 429}
+    assert _ask(world, guest)["last"] == "done"
+    assert world.remote.calls[-1][0] == "google/gemma-4-31b-it:free"
+    world.remote.failing["google/gemma-4-31b-it:free"] = 429
+    assert _ask(world, guest)["events"][-1][1]["code"] == "demo_busy"
+
+
+@pytest.mark.parametrize("model", ["google/gemini-3-flash-preview", "openai/gpt-oss-120b"])
+def test_a_server_key_cannot_pay_for_a_model(world, model):
+    """Even when every check before it is bypassed, nothing leaves the server."""
+    ai = own_ai(get_settings().OPENROUTER_API_KEY, model, "google/gemini-embedding-001")
+    for call in (llm_router.complete("rewriter", [], ai), embeddings.embed(["text"], ai)):
+        with pytest.raises(AIError) as refused:
+            asyncio.run(call)
+        assert refused.value.code == "demo_off"
+    assert world.remote.calls == []
+
+
+def test_demo_cap_counts_everyone_and_own_keys_are_not_affected(world, monkeypatch):
+    monkeypatch.setenv("DEMO_CHAT_DAILY", "2")  # one question
+    get_settings.cache_clear()
+    alice, bob = _sign_up(world, "alice@example.com"), _sign_up(world, "bob@example.com")
+    for who in (alice, bob):
+        _upload(world, _demo(who), _pdf(_POLICY))
+    assert _ask(world, _demo(alice))["last"] == "done"
+    refused = _ask(world, _demo(bob))["events"][-1]
+    assert refused[0] == "error" and refused[1]["code"] == "demo_limit"
+    assert "own OpenRouter key" in refused[1]["detail"]
+    assert "prepared sample" in refused[1]["detail"]
+    assert _ask(world, bob)["last"] == "done"
+
+
+def test_demo_limits_per_visitor(world, monkeypatch):
+    monkeypatch.setenv("DEMO_QUESTIONS_PER_IP_DAY", "1")
+    monkeypatch.setenv("DEMO_UPLOADS_PER_IP_DAY", "2")
+    get_settings.cache_clear()
+    # A new account is not a new visitor.
+    alice = _demo(_sign_up(world, "alice@example.com"))
+    bob = _demo(_sign_up(world, "bob@example.com"))
+    uploads = [_upload(world, who, _pdf(_POLICY)) for who in (alice, bob, bob)]
+    assert [r.status_code for r in uploads] == [200, 200, 429]
+    assert uploads[-1].json()["error"] == "demo_limit"
+    body = {"question": "When can customers request refunds?"}
+    asked = [world.post("/chat/stream", headers=who, json=body) for who in (alice, bob)]
+    assert [r.status_code for r in asked] == [200, 429]
+
+
+def test_a_document_of_a_paid_model_needs_the_own_key_again(world):
+    alice = _sign_up(world, "alice@example.com") | {"X-AI-Embed-Model": EMBED_MODELS[1]}
+    _upload(world, alice, _pdf(_POLICY))
+    assert _ask(world, _demo(alice))["events"][-1][1]["code"] == "own_key_needed"
+    assert _ask(world, alice)["last"] == "done"
+
+
+def test_a_wrong_key_is_refused_and_never_replaced_by_the_demo(world):
+    signed_in = _sign_up(world, "alice@example.com")
+    wrong = signed_in | {"X-AI-Key": "sk-proj-abcdefgh1234"}
+    body = {"question": "hi"}
+    for resp in (
+        _upload(world, wrong, _pdf(_POLICY)),
+        world.post("/chat/stream", headers=wrong, json=body),
+    ):
+        assert (resp.status_code, resp.json()["error"]) == (400, "invalid_key")
+        assert "sk-proj" not in resp.text
+    unknown = signed_in | {"X-AI-Embed-Model": "vendor/1536-dimensions"}
+    assert _upload(world, unknown, _pdf(_POLICY)).json()["error"] == "invalid_model"
+    assert world.remote.calls == []
+
+
+def test_without_server_keys_the_demo_is_off(world, monkeypatch):
+    monkeypatch.delenv("OPENROUTER_API_KEY")
+    get_settings.cache_clear()
+    alice = _sign_up(world, "alice@example.com")
+    assert _upload(world, _demo(alice), _pdf(_POLICY)).json()["error"] == "demo_off"
+    assert '"stage": "ready"' in _upload(world, alice, _pdf(_POLICY)).text
+
+
+@pytest.mark.parametrize(
+    ("status", "code"),
+    [
+        (401, "invalid_key"),
+        (402, "no_credit"),
+        (404, "model_unavailable"),
+        (429, "rate_limited"),
+        (503, "provider_down"),
+    ],
+)
+def test_a_failing_key_or_model_is_explained(world, status, code):
     alice = _sign_up(world, "alice@example.com")
     _upload(world, alice, _pdf(_POLICY))
-    for _ in range(3):
+    remote = world.remote
+    chat, search = CATALOG["chat"][0]["id"], EMBED_MODELS[0]
+    for broken in (chat, search):
+        remote.failing = {broken: status}
         answer = _ask(world, alice)
-        assert answer["last"] == "done"
-        assert any(source["cited"] for source in _sources(answer))
-    fallback_calls = [r for r in world.remote.chat_requests if r["model"] == "openai/gpt-oss-120b"]
-    assert len(fallback_calls) == 6  # one rewrite and one answer per question
-    assert {call["reasoning_effort"] for call in fallback_calls} == {"low"}
+        assert answer["events"][-1][0] == "error"
+        assert answer["events"][-1][1]["code"] == code
+    # Uploading fails with the same explanation, and leaves nothing behind.
+    refused = _upload(world, alice, _pdf(_POLICY)).text
+    assert f'"code": "{code}"' in refused
+    assert len(world.get("/documents", headers=alice).json()) == 1
 
 
-def test_both_providers_down_ends_in_an_error_event_not_a_hang(world):
+@_both_stores
+def test_keys_never_reach_logs_storage_or_replies(world, caplog):
+    caplog.set_level("DEBUG")
     alice = _sign_up(world, "alice@example.com")
-    _upload(world, alice, _pdf(_POLICY))
-    settings = get_settings()
-    world.remote.failing = {"openai/gpt-oss-120b"} | {
-        m.removeprefix("openrouter/") for m in (settings.ANSWERER_MODEL, settings.REWRITER_MODEL)
-    }
-    assert _ask(world, alice)["last"] == "error"
+    guest = _demo(alice)  # the server's keys must not leak either
+    said = [_upload(world, alice, _pdf(_POLICY)).text, _ask(world, alice)["text"]]
+    for status in (400, 401, 402, 429, 500):
+        for broken in (CATALOG["chat"][0]["id"], EMBED_MODELS[0]):
+            world.remote.failing = {broken: status}  # the stand-in repeats the key
+            for who in (alice, guest):
+                said += [_ask(world, who)["text"], _upload(world, who, _pdf(_POLICY)).text]
+    said.append(world.get("/documents", headers=alice).text)
+    assert {key for _, key in world.remote.calls} > {AI_KEY}  # they were used
+    records = "".join(str(vars(record)) for record in caplog.records)
+    assert len(caplog.records) > 20
+    for place in ("".join(said), records, caplog.text, json.dumps(world.remote.redis)):
+        assert "SECRET" not in place
+    if get_settings().VECTOR_STORE == "pgvector":
+        rows = asyncio.run(_all_rows())
+        assert rows and "SECRET" not in rows
+    assert "SECRET" not in repr(AI) + repr(demo_ai())
+
+
+async def _all_rows() -> str:
+    import asyncpg
+
+    connection = await asyncpg.connect(_POSTGRES)
+    try:
+        return str([tuple(r) for r in await connection.fetch("SELECT * FROM docchat_chunks")])
+    finally:
+        await connection.close()
 
 
 def test_parallel_uploads_cannot_exceed_the_document_limit(world):

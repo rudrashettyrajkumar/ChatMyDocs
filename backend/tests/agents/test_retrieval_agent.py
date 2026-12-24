@@ -6,8 +6,11 @@ degradation, the low_relevance flag, and stable citation numbering.
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+import pytest
+
 from backend.agents.retrieval_agent import retrieve
-from backend.utils.embeddings import EmbeddingError
+from backend.tests.conftest import AI
+from backend.utils.ai import AIError
 
 _SESSION_ID = "session-a"
 
@@ -49,7 +52,7 @@ async def test_session_filter_always_present_on_every_search_call():
             return_value=_fake_qdrant(search_mock),
         ),
     ):
-        await retrieve(["query one", "query two"], session_id=_SESSION_ID)
+        await retrieve(["query one", "query two"], _SESSION_ID, AI, ["m"])
 
     assert search_mock.await_count == 2
     for call in search_mock.await_args_list:
@@ -73,7 +76,7 @@ async def test_partial_search_failure_degrades_to_remaining_results():
             return_value=_fake_qdrant(search_mock),
         ),
     ):
-        result = await retrieve(["query one", "query two"], session_id=_SESSION_ID)
+        result = await retrieve(["query one", "query two"], _SESSION_ID, AI, ["m"])
 
     assert [c.id for c in result.chunks] == ["b"]
     assert result.low_relevance is False
@@ -91,25 +94,23 @@ async def test_all_searches_failing_degrades_to_empty_with_low_relevance():
             return_value=_fake_qdrant(search_mock),
         ),
     ):
-        result = await retrieve(["query one"], session_id=_SESSION_ID)
+        result = await retrieve(["query one"], _SESSION_ID, AI, ["m"])
 
     assert result.chunks == []
     assert result.low_relevance is True
 
 
-async def test_embed_failure_degrades_to_empty_with_low_relevance():
+async def test_embed_failure_is_raised_not_answered_as_not_covered():
+    """Regression: a used-up key made the app say "your documents don't cover this"."""
     with patch(
-        "backend.agents.retrieval_agent.embed",
-        AsyncMock(side_effect=EmbeddingError("gateway down")),
+        "backend.agents.retrieval_agent.embed", AsyncMock(side_effect=AI.error(402, "m"))
     ):
-        result = await retrieve(["query one"], session_id=_SESSION_ID)
-
-    assert result.chunks == []
-    assert result.low_relevance is True
+        with pytest.raises(AIError):
+            await retrieve(["query one"], _SESSION_ID, AI, ["m"])
 
 
 async def test_no_queries_short_circuits_to_empty():
-    result = await retrieve([], session_id=_SESSION_ID)
+    result = await retrieve([], _SESSION_ID, AI, ["m"])
     assert result.chunks == []
     assert result.low_relevance is True
 
@@ -127,7 +128,7 @@ async def test_low_relevance_flag_reflects_best_score_vs_threshold(monkeypatch):
             return_value=_fake_qdrant(search_mock),
         ),
     ):
-        result = await retrieve(["low relevance query"], session_id=_SESSION_ID)
+        result = await retrieve(["low relevance query"], _SESSION_ID, AI, ["m"])
     get_settings.cache_clear()
 
     assert result.low_relevance is True
@@ -147,7 +148,7 @@ async def test_citation_numbering_stable_and_labels_span_pages():
             return_value=_fake_qdrant(search_mock),
         ),
     ):
-        result = await retrieve(["query"], session_id=_SESSION_ID)
+        result = await retrieve(["query"], _SESSION_ID, AI, ["m"])
 
     assert [c.n for c in result.chunks] == [1, 2]
     assert result.chunks[0].citation_label == "report.pdf, p.3"

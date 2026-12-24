@@ -1,8 +1,8 @@
 """Health endpoint — per-dependency status (ARCHITECTURE §7, §9; spec E1 Req 5).
 
 UptimeRobot polls `/health` every 5 min (ARCHITECTURE §9), so every check is
-cheap: a ping of the vector store, a Redis GET, and the LLM gateway's `/models`
-list — reachability + auth, never a paid completion call.
+cheap: a ping of the vector store, a Redis GET, and OpenRouter's public `/models`
+list, without any key.
 
 Aggregation: one or more deps down ⇒ `degraded` (still HTTP 200, the app can
 serve whatever still works); every dep down ⇒ 503 (truly dark). Each probe has
@@ -28,9 +28,6 @@ from backend.utils.vector_store import get_vector_store
 router = APIRouter()
 _log = logging.getLogger("docchat.health")
 
-# Cheap: OpenRouter's model catalog is a free, unauthenticated-cost GET — it
-# proves the gateway is reachable (and the key valid, since we pass it) without
-# spending a token.
 LLM_PING_TIMEOUT_S = 2.0
 _OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models"
 
@@ -52,12 +49,8 @@ async def _check_redis() -> bool:
 
 
 async def _check_llm() -> bool:
-    settings = get_settings()
     async with httpx.AsyncClient(timeout=LLM_PING_TIMEOUT_S) as http:
-        resp = await http.get(
-            _OPENROUTER_MODELS_URL,
-            headers={"Authorization": f"Bearer {settings.OPENROUTER_API_KEY}"},
-        )
+        resp = await http.get(_OPENROUTER_MODELS_URL)
         resp.raise_for_status()
     return True
 

@@ -25,8 +25,9 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 from backend.ingestion.chunker import Chunk, chunk_pages
+from backend.utils.ai import AI, NEEDS_VISITOR, AIError
 from backend.utils.config import get_settings
-from backend.utils.embeddings import EmbeddingError, embed
+from backend.utils.embeddings import embed
 from backend.utils.vector_store import Point, get_vector_store
 
 _log = logging.getLogger("docchat.ingest_service")
@@ -39,7 +40,13 @@ def _point_id(doc_id: str, chunk_index: int) -> str:
 
 
 def _payload(
-    chunk: Chunk, *, session_id: str, doc_id: str, filename: str, created_at: float
+    chunk: Chunk,
+    *,
+    session_id: str,
+    doc_id: str,
+    filename: str,
+    created_at: float,
+    embed_model: str,
 ) -> dict[str, Any]:
     """Exactly the fields ARCHITECTURE §5.1 specifies — no more, no less."""
     return {
@@ -51,6 +58,7 @@ def _payload(
         "chunk_index": chunk.chunk_index,
         "text": chunk.text,
         "created_at": created_at,
+        "embed_model": embed_model,
     }
 
 
@@ -79,6 +87,7 @@ async def run_ingestion(
     doc_id: str,
     filename: str,
     session_id: str,
+    ai: AI,
 ) -> AsyncIterator[dict[str, Any]]:
     """Yield progress events per spec Req 6's exact shapes:
 
@@ -104,15 +113,17 @@ async def run_ingestion(
         texts = [c.text for c in batch]
 
         try:
-            vectors = await embed(texts)
-        except EmbeddingError:
             try:
-                vectors = await embed(texts)  # one retry, per spec Req 4
-            except EmbeddingError as exc:
-                _log.warning("embedding failed twice; rolling back", extra={"doc_id": doc_id})
-                await _delete_doc_points(doc_id, session_id)
-                yield {"stage": "error", "detail": f"Embedding failed: {exc}"}
-                return
+                vectors = await embed(texts, ai)
+            except AIError as exc:
+                if exc.code in NEEDS_VISITOR:
+                    raise
+                vectors = await embed(texts, ai)  # one retry, per spec Req 4
+        except AIError as exc:
+            _log.warning("embedding failed (%s); rolling back", exc.code)
+            await _delete_doc_points(doc_id, session_id)
+            yield {"stage": "error", "detail": exc.detail, "code": exc.code}
+            return
 
         points = [
             Point(
@@ -124,6 +135,7 @@ async def run_ingestion(
                     doc_id=doc_id,
                     filename=filename,
                     created_at=created_at,
+                    embed_model=ai.embed_model,
                 ),
             )
             for chunk, vector in zip(batch, vectors, strict=True)
@@ -132,9 +144,9 @@ async def run_ingestion(
         try:
             await get_vector_store().upsert(points)
         except Exception as exc:  # noqa: BLE001 — any upsert failure must roll back cleanly
-            _log.warning("upsert failed; rolling back", extra={"doc_id": doc_id})
+            _log.warning("upsert failed (%r); rolling back", exc)
             await _delete_doc_points(doc_id, session_id)
-            yield {"stage": "error", "detail": f"Storage failed: {exc}"}
+            yield {"stage": "error", "detail": "The document could not be saved. Try again."}
             return
 
         done += len(batch)

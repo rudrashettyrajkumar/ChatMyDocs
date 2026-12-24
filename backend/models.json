@@ -1,0 +1,11 @@
+{
+  "chat": [
+    { "id": "google/gemma-4-31b-it:free", "name": "Gemma 4 31B", "note": "free" },
+    { "id": "openai/gpt-oss-120b", "name": "GPT-OSS 120B", "note": "about $0.001 a question" },
+    { "id": "google/gemini-3.1-flash-lite", "name": "Gemini 3.1 Flash Lite", "note": "about $0.002 a question" }
+  ],
+  "embed": [
+    { "id": "nvidia/nemotron-3.5-embed-1b:free", "name": "Nemotron Embed 1B", "note": "free" },
+    { "id": "google/gemini-embedding-001", "name": "Gemini Embedding", "note": "under $0.02 for 100 pages" }
+  ]
+}

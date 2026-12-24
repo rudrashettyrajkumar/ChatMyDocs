@@ -12,6 +12,7 @@ import pytest
 
 from backend.agents import retrieval_agent
 from backend.scripts import cleanup_expired
+from backend.tests.conftest import AI
 from backend.utils import qdrant_client, vector_store
 from backend.utils.config import REQUIRED_IN_PROD, Settings, get_settings
 from backend.utils.embeddings import EMBED_DIM
@@ -25,7 +26,9 @@ def _vec(*start: float) -> list[float]:
     return [*start, *[0.0] * (EMBED_DIM - len(start))]
 
 
-def _point(session: str, doc: str, vector: list[float], text: str, created_at=1000.5) -> Point:
+def _point(
+    session: str, doc: str, vector: list[float], text: str, created_at=1000.5, embed_model="m"
+) -> Point:
     payload = {
         "session_id": session,
         "doc_id": doc,
@@ -35,6 +38,7 @@ def _point(session: str, doc: str, vector: list[float], text: str, created_at=10
         "chunk_index": 7,
         "text": text,
         "created_at": created_at,
+        "embed_model": embed_model,
     }
     return Point(str(uuid.uuid4()), vector, payload)
 
@@ -62,7 +66,9 @@ async def world(request, monkeypatch):
 
 
 async def _texts(world, session: str, vector: list[float] | None = None) -> list[str]:
-    hits = await world.store.search(vector or _vec(1.0), session_id=session, limit=10)
+    hits = await world.store.search(
+        vector or _vec(1.0), session_id=session, embed_model="m", limit=10
+    )
     return [hit.payload["text"] for hit in hits]
 
 
@@ -75,16 +81,17 @@ async def test_scores_are_cosine_similarity_and_best_comes_first(world):
             _point(world.a, world.a1, _vec(5.0), "same"),
         ]
     )
-    hits = await world.store.search(_vec(1.0), session_id=world.a, limit=10)
+    hits = await world.store.search(_vec(1.0), session_id=world.a, embed_model="m", limit=10)
     assert [h.payload["text"] for h in hits] == ["same", "close", "unrelated", "opposite"]
     assert [h.score for h in hits] == pytest.approx([1.0, 0.6, 0.0, -1.0], abs=1e-6)
-    assert len(await world.store.search(_vec(1.0), session_id=world.a, limit=2)) == 2
+    two = await world.store.search(_vec(1.0), session_id=world.a, embed_model="m", limit=2)
+    assert len(two) == 2
 
 
 async def test_payload_and_id_come_back_unchanged(world):
     point = _point(world.a, world.a1, _vec(1.0), "Größe: 140 cm 'quoted' \"$1\" 🙂")
     await world.store.upsert([point])
-    (hit,) = await world.store.search(_vec(1.0), session_id=world.a, limit=5)
+    (hit,) = await world.store.search(_vec(1.0), session_id=world.a, embed_model="m", limit=5)
     assert (hit.id, hit.payload) == (point.id, point.payload)
 
 
@@ -103,7 +110,7 @@ async def test_upserting_again_replaces_the_chunk(world):
     point = _point(world.a, world.a1, _vec(1.0), "old")
     await world.store.upsert([point])
     await world.store.upsert([Point(point.id, _vec(0.0, 1.0), {**point.payload, "text": "new"})])
-    (hit,) = await world.store.search(_vec(0.0, 1.0), session_id=world.a, limit=5)
+    (hit,) = await world.store.search(_vec(0.0, 1.0), session_id=world.a, embed_model="m", limit=5)
     assert (hit.payload["text"], round(hit.score, 6)) == ("new", 1.0)
 
 
@@ -123,13 +130,13 @@ async def test_deleting_removes_one_document_of_its_owner(world):
 
 @pytest.mark.parametrize(("similarity", "low"), [(0.31, False), (0.29, True)])
 async def test_the_relevance_threshold_means_the_same(world, monkeypatch, similarity, low):
-    async def embed(texts):
+    async def embed(texts, ai, model):
         return [_vec(1.0)]
 
     monkeypatch.setattr(retrieval_agent, "embed", embed)
     vector = _vec(similarity, (1 - similarity**2) ** 0.5)
     await world.store.upsert([_point(world.a, world.a1, vector, "x")])
-    result = await retrieval_agent.retrieve(["q"], world.a)
+    result = await retrieval_agent.retrieve(["q"], world.a, AI, ["m"])
     assert (len(result.chunks), result.low_relevance) == (1, low)
 
 

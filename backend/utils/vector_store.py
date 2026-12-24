@@ -4,8 +4,9 @@ Everything the app does with vectors goes through these few methods, so both sto
 behave the same and `tests/test_vector_store.py` checks them with the same tests.
 
 `session_id` (the account) is a required argument of `search` and part of every query:
-a caller cannot forget it. Scores are cosine similarity in both, so RELEVANCE_THRESHOLD
-means the same.
+a caller cannot forget it. So is `embed_model`: vectors of two models are not
+comparable, and a visitor may change the model between two uploads. Scores are cosine
+similarity in both stores, so RELEVANCE_THRESHOLD means the same.
 
 pgvector searches exactly, without an index on the vectors: an account has a few hundred
 chunks, and an approximate index would lose results when filtering. (An HNSW index on
@@ -46,7 +47,9 @@ class VectorStore(Protocol):
     async def ping(self) -> None: ...
     async def close(self) -> None: ...
     async def upsert(self, points: Sequence[Point]) -> None: ...
-    async def search(self, vector: list[float], *, session_id: str, limit: int) -> list[Hit]: ...
+    async def search(
+        self, vector: list[float], *, session_id: str, embed_model: str, limit: int
+    ) -> list[Hit]: ...
     async def delete_document(self, doc_id: str, *, session_id: str | None) -> None: ...
     async def doc_ids_before(self, cutoff: float) -> set[str]: ...
 
@@ -69,6 +72,7 @@ class QdrantStore:
         for field, schema in {
             "session_id": keyword,
             "doc_id": keyword,
+            "embed_model": keyword,
             "created_at": number,
         }.items():
             # Repeating this for an existing index changes nothing.
@@ -88,11 +92,13 @@ class QdrantStore:
         structs = [models.PointStruct(id=p.id, vector=p.vector, payload=p.payload) for p in points]
         await get_qdrant().upsert(collection_name=self._collection, points=structs)
 
-    async def search(self, vector: list[float], *, session_id: str, limit: int) -> list[Hit]:
+    async def search(
+        self, vector: list[float], *, session_id: str, embed_model: str, limit: int
+    ) -> list[Hit]:
         response = await get_qdrant().query_points(
             collection_name=self._collection,
             query=vector,
-            query_filter=self._where(session_id=session_id),
+            query_filter=self._where(session_id=session_id, embed_model=embed_model),
             limit=limit,
             with_payload=True,
         )
@@ -148,6 +154,7 @@ CREATE TABLE IF NOT EXISTS docchat_chunks (
   chunk_index int NOT NULL,
   text        text NOT NULL,
   created_at  double precision NOT NULL,
+  embed_model text NOT NULL,
   embedding   vector({EMBED_DIM}) NOT NULL
 );
 CREATE INDEX IF NOT EXISTS docchat_chunks_session ON docchat_chunks (session_id);
@@ -213,12 +220,13 @@ class PgVectorStore:
         # collision from ever overwriting another account's text.
         await (await _get_pool()).executemany(
             "INSERT INTO docchat_chunks (id, embedding, session_id, doc_id, filename, "
-            "page_start, page_end, chunk_index, text, created_at) "
-            "VALUES ($1, $2::text::vector, $3, $4, $5, $6, $7, $8, $9, $10) "
+            "page_start, page_end, chunk_index, text, created_at, embed_model) "
+            "VALUES ($1, $2::text::vector, $3, $4, $5, $6, $7, $8, $9, $10, $11) "
             "ON CONFLICT (id) DO UPDATE SET embedding = excluded.embedding, "
             "filename = excluded.filename, page_start = excluded.page_start, "
             "page_end = excluded.page_end, chunk_index = excluded.chunk_index, "
-            "text = excluded.text, created_at = excluded.created_at "
+            "text = excluded.text, created_at = excluded.created_at, "
+            "embed_model = excluded.embed_model "
             "WHERE docchat_chunks.session_id = excluded.session_id",
             [
                 (
@@ -232,20 +240,24 @@ class PgVectorStore:
                     p.payload["chunk_index"],
                     _text(p.payload["text"]),
                     p.payload["created_at"],
+                    p.payload["embed_model"],
                 )
                 for p in points
             ],
         )
 
-    async def search(self, vector: list[float], *, session_id: str, limit: int) -> list[Hit]:
+    async def search(
+        self, vector: list[float], *, session_id: str, embed_model: str, limit: int
+    ) -> list[Hit]:
         rows = await (await _get_pool()).fetch(
             "SELECT id, 1 - (embedding <=> $1::text::vector) AS score, session_id, doc_id, "
-            "filename, page_start, page_end, chunk_index, text, created_at "
-            "FROM docchat_chunks WHERE session_id = $2 "
+            "filename, page_start, page_end, chunk_index, text, created_at, embed_model "
+            "FROM docchat_chunks WHERE session_id = $2 AND embed_model = $4 "
             "ORDER BY embedding <=> $1::text::vector LIMIT $3",
             _literal(vector),
             session_id,
             limit,
+            embed_model,
         )
         hits = []
         for row in rows:

@@ -3,13 +3,15 @@
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from backend.api import auth, chat, documents, health
 from backend.middleware.body_limit import BodyLimitMiddleware
 from backend.scripts.create_collection import ensure_collection
-from backend.utils import llm_router, redis_client
+from backend.utils import redis_client
+from backend.utils.ai import AIError
 from backend.utils.config import get_settings
 from backend.utils.vector_store import get_vector_store
 
@@ -33,12 +35,6 @@ async def _lifespan(_app: FastAPI):
         await ensure_collection()
     except Exception as exc:  # noqa: BLE001 — collection setup is not a boot gate
         _log.warning("vector store setup failed", extra={"reason": repr(exc)})
-    # Before the first request, not during it: on the 0.1 CPU of a free plan this import
-    # takes about a minute, and the website shows that the server is waking.
-    try:
-        await llm_router.warm_up()
-    except Exception as exc:  # noqa: BLE001 — warm-up is an optimization, not a gate
-        _log.warning("llm warm-up failed; will load on first use", extra={"reason": repr(exc)})
     yield
     await get_vector_store().close()
 
@@ -64,6 +60,11 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    @app.exception_handler(AIError)
+    async def ai_not_usable(_request: Request, exc: AIError) -> JSONResponse:
+        status = 429 if exc.code == "demo_limit" else 400
+        return JSONResponse(status_code=status, content={"error": exc.code, "detail": exc.detail})
 
     app.include_router(health.router)
     app.include_router(auth.router)

@@ -8,9 +8,6 @@ from backend.utils.config import REQUIRED_IN_PROD, Settings
 def test_defaults_when_env_present():
     s = Settings()
     assert s.ENV == "dev"
-    assert s.REWRITER_MODEL == "openrouter/google/gemini-3.1-flash-lite"
-    assert s.ANSWERER_MODEL == "openrouter/google/gemini-3-flash-preview"
-    assert s.EMBED_MODEL == "openrouter/google/gemini-embedding-001"
     assert s.QDRANT_COLLECTION == "docchat_chunks"
     assert s.MAX_CONCURRENT_LLM_CALLS == 8
     assert s.MAX_DOC_MB == 10
@@ -27,10 +24,8 @@ def test_defaults_when_env_present():
 
 def test_env_override(monkeypatch):
     monkeypatch.setenv("MAX_DOCS_PER_SESSION", "7")
-    monkeypatch.setenv("ANSWERER_MODEL", "openrouter/google/other-model")
     s = Settings()
     assert s.MAX_DOCS_PER_SESSION == 7
-    assert s.ANSWERER_MODEL == "openrouter/google/other-model"
 
 
 def test_dev_boots_with_missing_keys(monkeypatch):
@@ -46,6 +41,30 @@ def test_prod_fails_fast_on_missing_keys(monkeypatch):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("ENV", "prod")
     with pytest.raises(ValueError, match="Missing required config in prod"):
+        Settings()
+
+
+def test_prod_starts_without_ai_keys(monkeypatch):
+    """Visitors can still bring their own."""
+    monkeypatch.setenv("ENV", "prod")
+    monkeypatch.delenv("OPENROUTER_API_KEY")
+    monkeypatch.delenv("GROQ_API_KEY")
+    Settings()
+
+
+@pytest.mark.parametrize(
+    ("setting", "model"),
+    [
+        ("DEMO_ANSWERER_MODEL", "openrouter/google/gemma-4-31b-it"),  # without ":free"
+        ("DEMO_REWRITER_MODEL", "groq/moonshotai/kimi-k3"),
+        ("DEMO_FALLBACK_MODELS", "groq/openai/gpt-oss-20b,openrouter/openai/gpt-oss-20b"),
+        ("DEMO_EMBED_MODEL", "openrouter/google/gemini-embedding-001"),
+        ("DEMO_ANSWERER_MODEL", "openai/gpt-6"),
+    ],
+)
+def test_a_paid_demo_model_stops_the_start(monkeypatch, setting, model):
+    monkeypatch.setenv(setting, model)
+    with pytest.raises(ValueError, match="only use free models"):
         Settings()
 
 

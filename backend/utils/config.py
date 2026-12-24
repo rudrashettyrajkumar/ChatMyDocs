@@ -1,8 +1,8 @@
 """Single source of truth for all configuration.
 
-CLAUDE.md invariant #3: every model ID, key, and limit reaches the code from an
-environment variable *through this module* — never `os.getenv` elsewhere, never
-a hardcoded model string in agent code. Values mirror ARCHITECTURE.md §4/§7/§9.
+Every key and limit reaches the code from an environment variable *through this
+module*, never `os.getenv` elsewhere. The exception is a visitor's own AI key and models,
+which come with each request (`ai.py`).
 """
 
 import logging
@@ -14,12 +14,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _log = logging.getLogger("docchat.config")
 
-# Keys that MUST be present before prod traffic. The LLM gateways, the two data
-# stores, and the JWT signing secret are all load-bearing: a prod box that can
-# neither reach a model, persist a vector, nor sign an auth token is broken.
+# Keys that MUST be present before prod traffic: a prod box that can neither persist
+# a document nor sign an auth token is broken.
 REQUIRED_IN_PROD: tuple[str, ...] = (
-    "OPENROUTER_API_KEY",
-    "GROQ_API_KEY",
     "UPSTASH_URL",
     "UPSTASH_TOKEN",
     "JWT_SECRET",
@@ -37,21 +34,31 @@ class Settings(BaseSettings):
     ENV: str = "dev"
     FRONTEND_ORIGIN: str = "http://localhost:5173"
 
-    # --- Models (migrate by changing env alone; never touch agent code) --
-    # Gemini models served VIA OpenRouter (one gateway, one key); Groq is the
-    # failover (ARCHITECTURE §4). The key for each model is derived from its
-    # provider prefix in llm_router._key_for.
-    REWRITER_MODEL: str = "openrouter/google/gemini-3.1-flash-lite"
-    ANSWERER_MODEL: str = "openrouter/google/gemini-3-flash-preview"
-    # Tried for both roles when the primary fails. Keep it on another provider.
-    FALLBACK_MODEL: str = "groq/openai/gpt-oss-120b"
-    # Changing this needs every document to be uploaded again: vectors from two
-    # models are not comparable.
-    EMBED_MODEL: str = "openrouter/google/gemini-embedding-001"
+    # --- Demo mode: the free models that answer visitors without a key ------
+    # Free models ONLY. `ai.Target.check` refuses to send any other model with these
+    # keys, and startup fails on one. Visitors with their own key choose their own.
+    # `python -m backend.scripts.check_models` reports retired models.
+    DEMO_REWRITER_MODEL: str = "groq/openai/gpt-oss-20b"
+    DEMO_ANSWERER_MODEL: str = "groq/openai/gpt-oss-120b"
+    # Comma-separated, tried in order. Keep both providers in the list, so an outage or
+    # a used-up limit of one still leaves an answer.
+    DEMO_FALLBACK_MODELS: str = "openrouter/google/gemma-4-31b-it:free,groq/openai/gpt-oss-20b"
+    # Must return 768 dimensions.
+    DEMO_EMBED_MODEL: str = "openrouter/nvidia/nemotron-3.5-embed-1b:free"
+    # Optional: without them the site still works with a visitor's own key.
+    OPENROUTER_API_KEY: str | None = None
+    GROQ_API_KEY: str | None = None
 
-    # --- Provider credentials -------------------------------------------
-    OPENROUTER_API_KEY: str | None = None  # primary gateway (all LLM + embeddings)
-    GROQ_API_KEY: str | None = None  # failover provider
+    # Calls per UTC day for all demo visitors together, counted before each call. A
+    # question makes two chat calls and one embedding call. The provider accounts are
+    # shared with HelpFlow (150 chats and 100 embeddings a day), and their free limits
+    # count per account: Groq 100 requests and 200K tokens a day per model, OpenRouter
+    # 1000 a day (50 if the account never bought $10 of credit).
+    DEMO_CHAT_DAILY: int = 60
+    DEMO_EMBED_DAILY: int = 50
+    # Per visitor address, so that one person cannot use up the day.
+    DEMO_QUESTIONS_PER_IP_DAY: int = 10
+    DEMO_UPLOADS_PER_IP_DAY: int = 4
 
     # --- Auth (self-contained email/password → our own HS256 JWT) --------
     # JWT_SECRET signs every session token; keep it long + random in prod.
@@ -77,8 +84,10 @@ class Settings(BaseSettings):
     MAX_DOCS_PER_SESSION: int = 3
     MAX_QUESTIONS_PER_DAY: int = 25
     MAX_UPLOADS_PER_IP_DAY: int = 10
+    # The longest answer, reasoning included. It protects the visitor's credit.
+    MAX_ANSWER_TOKENS: int = 2000
     # Text extracted from one PDF. A small file can expand to far more text than
-    # its size suggests, and every chunk is a paid embedding.
+    # its size suggests, and the visitor pays for every chunk.
     MAX_DOC_CHARS: int = 1_000_000
     # Per caller IP (`utils/client_ip.py`), except the per-email login limit,
     # which slows down password guessing spread over many addresses.
@@ -97,6 +106,22 @@ class Settings(BaseSettings):
     # persist indefinitely; this no longer governs data expiry.
     SESSION_TTL_HOURS: int = 24
     EMBED_BATCH_SIZE: int = 100
+
+    @property
+    def demo_fallbacks(self) -> list[str]:
+        return [name.strip() for name in self.DEMO_FALLBACK_MODELS.split(",") if name.strip()]
+
+    @model_validator(mode="after")
+    def _demo_models_are_free(self) -> "Settings":
+        from backend.utils.ai import is_free  # it imports this module
+
+        chat = [self.DEMO_REWRITER_MODEL, self.DEMO_ANSWERER_MODEL, *self.demo_fallbacks]
+        paid = [name for name in chat if not is_free(*name.partition("/")[::2])]
+        if not is_free("openrouter", self.DEMO_EMBED_MODEL.removeprefix("openrouter/")):
+            paid.append(self.DEMO_EMBED_MODEL)
+        if paid:
+            raise ValueError(f"The demo may only use free models, not: {', '.join(paid)}")
+        return self
 
     @model_validator(mode="after")
     def _require_keys_in_prod(self) -> "Settings":

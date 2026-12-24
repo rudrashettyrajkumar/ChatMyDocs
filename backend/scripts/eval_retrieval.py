@@ -1,9 +1,9 @@
 """Retrieval quality eval harness (spec E3 Req 6) — NOT a pytest suite.
 
-Run deliberately, against the LIVE vector store + LIVE OpenRouter embeddings, once
-`.env` is filled in with real credentials:
+Run deliberately, against the LIVE vector store + LIVE OpenRouter embeddings, with the
+store configured in `.env` and your own key in the environment:
 
-    python -m backend.scripts.eval_retrieval
+    OPENROUTER_API_KEY=... python -m backend.scripts.eval_retrieval
 
 Ingests `sample/sample.pdf` under a fixed eval session/doc id (idempotent —
 re-running upserts the same points rather than duplicating them, same
@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import sys
 import time
 import uuid
@@ -40,6 +41,7 @@ from backend.agents.retrieval_agent import RetrievalResult, retrieve
 from backend.ingestion.chunker import chunk_pages
 from backend.ingestion.parser import parse_pdf
 from backend.scripts.create_collection import ensure_collection
+from backend.utils.ai import CATALOG, own_ai
 from backend.utils.config import get_settings
 from backend.utils.embeddings import embed
 from backend.utils.vector_store import Point, get_vector_store
@@ -54,6 +56,13 @@ _REPORT_PATH = Path(__file__).resolve().parent / "eval_report.md"
 _EVAL_SESSION_ID = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
 _EVAL_DOC_ID = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
 _EVAL_FILENAME = "sample.pdf"
+
+# A key of your own. EMBED_MODEL picks another model than the free default.
+_AI = own_ai(
+    key=os.environ.get("OPENROUTER_API_KEY", ""),
+    chat_model=CATALOG["chat"][0]["id"],
+    embed_model=os.environ.get("EMBED_MODEL", CATALOG["embed"][0]["id"]),
+)
 
 _PASS_THRESHOLD = 12
 _TOP_N_FOR_SCORING = 3
@@ -74,7 +83,7 @@ async def _ingest_sample() -> int:
     pages = parse_pdf(data, max_pages=settings.MAX_PAGES)
     chunks = chunk_pages(pages)
     texts = [c.text for c in chunks]
-    vectors = await embed(texts)
+    vectors = await embed(texts, _AI)
 
     created_at = time.time()
     points = [
@@ -90,6 +99,7 @@ async def _ingest_sample() -> int:
                 "chunk_index": chunk.chunk_index,
                 "text": chunk.text,
                 "created_at": created_at,
+                "embed_model": _AI.embed_model,
             },
         )
         for chunk, vector in zip(chunks, vectors, strict=True)
@@ -122,7 +132,9 @@ async def _run_questions() -> tuple[int, int, list[dict[str, Any]]]:
     questions = json.loads(_QUESTIONS_PATH.read_text(encoding="utf-8"))
     records: list[dict[str, Any]] = []
     for q in questions:
-        result = await retrieve([q["question"]], session_id=_EVAL_SESSION_ID)
+        result = await retrieve(
+            [q["question"]], _EVAL_SESSION_ID, _AI, [_AI.embed_model]
+        )
         hit, reason = _score(q, result)
         records.append({"question": q, "result": result, "hit": hit, "reason": reason})
     hits = sum(1 for r in records if r["hit"])

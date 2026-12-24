@@ -26,7 +26,7 @@ Ambiguity calls (spec doesn't say, smallest reasonable choice):
 from __future__ import annotations
 
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Collection
 
 from fastapi import BackgroundTasks
 
@@ -34,6 +34,7 @@ from backend.agents.answer_agent import cited_sources, stream_answer
 from backend.agents.retrieval_agent import RetrievedChunk, retrieve
 from backend.agents.rewrite_agent import rewrite
 from backend.services import history
+from backend.utils.ai import AI, AIError
 from backend.utils.guardrails import check_input, deflection
 from backend.utils.prompt_assembly import no_docs_message
 from backend.utils.sse import PING, format_event, format_token, with_heartbeat
@@ -81,6 +82,8 @@ async def run_chat_pipeline(
     session_id: str,
     history_turns: list[dict[str, str]],
     filenames: list[str],
+    embed_models: Collection[str],
+    ai: AI,
     background_tasks: BackgroundTasks,
 ) -> AsyncIterator[str]:
     """The full chat turn, already SSE-formatted (spec E4 Req 1)."""
@@ -108,22 +111,22 @@ async def run_chat_pipeline(
             yield frame
         return
 
-    # STEP 2 — query rewrite (never raises; degrades to route=full internally).
-    rewrite_result = await rewrite(question, history_turns, filenames)
-
-    # STEP 3/4 — retrieval, skipped entirely for route=direct.
-    chunks: list[RetrievedChunk]
-    if rewrite_result.route == "direct":
-        chunks, low_relevance = [], False
-    else:
-        result = await retrieve(rewrite_result.queries, session_id)
-        chunks, low_relevance = result.chunks, result.low_relevance
-
-    # STEP 5 — streamed, cited answer.
     seq = 0
     answer_parts: list[str] = []
+    chunks: list[RetrievedChunk] = []
     try:
-        token_stream = stream_answer(chunks, history_turns, question, low_relevance)
+        # STEP 2 — query rewrite (degrades to route=full; raises only what the visitor
+        # has to fix, such as a wrong key).
+        rewrite_result = await rewrite(question, history_turns, filenames, ai=ai)
+
+        # STEP 3/4 — retrieval, skipped entirely for route=direct.
+        low_relevance = False
+        if rewrite_result.route != "direct":
+            result = await retrieve(rewrite_result.queries, session_id, ai, embed_models)
+            chunks, low_relevance = result.chunks, result.low_relevance
+
+        # STEP 5 — streamed, cited answer.
+        token_stream = stream_answer(chunks, history_turns, question, low_relevance, ai)
         async for token in with_heartbeat(token_stream):
             if token == PING:
                 yield token  # heartbeat comment — no seq, passes straight through
@@ -131,8 +134,11 @@ async def run_chat_pipeline(
             answer_parts.append(token)
             yield format_token(seq, token)
             seq += 1
+    except AIError as exc:  # its message is written for the visitor, without provider text
+        yield format_event("error", {"detail": exc.detail, "code": exc.code})
+        return
     except Exception as exc:  # noqa: BLE001 — mid-stream failure degrades to one error event
-        _log.warning("answer stream failed", extra={"error": repr(exc)})
+        _log.warning("answer failed: %s", type(exc).__name__)
         yield format_event("error", {"detail": _FRIENDLY_STREAM_ERROR})
         return
 

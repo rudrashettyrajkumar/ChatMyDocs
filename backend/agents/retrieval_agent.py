@@ -11,21 +11,22 @@ The `session_id` payload filter is built in exactly ONE place in this module
 skill / CLAUDE.md invariant 2, ARCHITECTURE §5.1). A test asserts the filter
 is present on every search call.
 
-Errors degrade, never break (spec Req 5): the embed call failing takes down
-the whole batch (it is a single request for all queries), so it degrades to
-empty chunks + low_relevance; a single query's SEARCH failing degrades
-to proceeding with whichever queries succeeded; every search failing also
-degrades to empty chunks + low_relevance. This agent never raises.
+Errors degrade (spec Req 5): a single query's SEARCH failing degrades to proceeding
+with whichever queries succeeded; every search failing degrades to empty chunks +
+low_relevance. A failing embed call is raised, because the visitor has to know that
+their key or model did not work.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Collection
 from dataclasses import dataclass
 
+from backend.utils.ai import AI
 from backend.utils.config import get_settings
-from backend.utils.embeddings import EmbeddingError, embed
+from backend.utils.embeddings import embed
 from backend.utils.rrf import reciprocal_rank_fusion
 from backend.utils.vector_store import Hit, get_vector_store
 
@@ -68,8 +69,10 @@ def _citation_label(filename: str, page_start: int, page_end: int) -> str:
     return f"{filename}, p.{page_start}–{page_end}"
 
 
-async def _search_all(vectors: list[list[float]], session_id: str) -> list[list[Hit]]:
-    """Run one filtered search per query vector in parallel.
+async def _search_all(
+    vectors: list[tuple[str, list[float]]], session_id: str
+) -> list[list[Hit]]:
+    """Run one filtered search per (embedding model, query vector) in parallel.
 
     A failing search is logged and dropped, not propagated (spec Req 5:
     partial failure degrades to whatever succeeded).
@@ -77,8 +80,10 @@ async def _search_all(vectors: list[list[float]], session_id: str) -> list[list[
     store = get_vector_store()
     results = await asyncio.gather(
         *(
-            store.search(vector, session_id=session_id, limit=_SEARCH_LIMIT_PER_QUERY)
-            for vector in vectors
+            store.search(
+                vector, session_id=session_id, embed_model=model, limit=_SEARCH_LIMIT_PER_QUERY
+            )
+            for model, vector in vectors
         ),
         return_exceptions=True,
     )
@@ -109,20 +114,27 @@ def _to_chunk(point: Hit, n: int) -> RetrievedChunk:
     )
 
 
-async def retrieve(queries: list[str], session_id: str) -> RetrievalResult:
+async def retrieve(
+    queries: list[str], session_id: str, ai: AI, embed_models: Collection[str]
+) -> RetrievalResult:
     """Embed `queries`, search filtered to `session_id`, fuse, and label.
 
-    Never raises: any failure degrades to `RetrievalResult([], low_relevance=True)`.
+    `embed_models` are the models the account's documents were embedded with. Each needs
+    its own query vectors; rank fusion then merges the lists, whose scores are not
+    comparable.
+
+    Raises `AIError` when embedding fails: answering "not in your documents" would be
+    untrue. A failing search degrades to `RetrievalResult([], low_relevance=True)`.
     """
     if not queries:
         return _EMPTY_RESULT
 
     settings = get_settings()
-    try:
-        vectors = await embed(queries)
-    except EmbeddingError as exc:
-        _log.warning("query embedding failed; degrading", extra={"error": str(exc)})
-        return _EMPTY_RESULT
+    vectors = [
+        (model, vector)
+        for model in sorted(embed_models)
+        for vector in await embed(queries, ai, model)
+    ]
 
     result_lists = await _search_all(vectors, session_id)
     if not result_lists:

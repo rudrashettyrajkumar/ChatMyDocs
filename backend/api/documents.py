@@ -31,9 +31,11 @@ from backend.ingestion.ingest_service import run_ingestion
 from backend.ingestion.parser import is_pdf, parse_pdf
 from backend.middleware.rate_limit import (
     check_and_increment_ip_upload,
+    check_demo_visitor,
     release_upload,
     reserve_upload,
 )
+from backend.utils.ai import AI, AIError, request_ai
 from backend.utils.client_ip import client_ip
 from backend.utils.config import get_settings
 from backend.utils.redis_client import dc_key, get_redis
@@ -69,7 +71,7 @@ def _validate_pdf_bytes(data: bytes) -> None:
 
 
 async def _persist_metadata(
-    *, doc_id: str, session_id: str, filename: str, pages: int, chunks: int
+    *, doc_id: str, session_id: str, filename: str, pages: int, chunks: int, embed_model: str
 ) -> None:
     """Best-effort: the vectors are already safely stored by the time this
     runs, so a Redis hiccup here degrades `GET /documents`'s listing, not the
@@ -95,6 +97,8 @@ async def _persist_metadata(
                 session_id,
                 "created_at",
                 time.time(),
+                "embed_model",
+                embed_model,
             ),
             ("SADD", session_docs_key, doc_id),
         )
@@ -105,9 +109,11 @@ async def _persist_metadata(
 
 
 async def _stream_ingestion(
-    pages: list[tuple[int, str]], *, doc_id: str, filename: str, session_id: str
+    pages: list[tuple[int, str]], *, doc_id: str, filename: str, session_id: str, ai: AI
 ) -> AsyncIterator[str]:
-    ingestion = run_ingestion(pages, doc_id=doc_id, filename=filename, session_id=session_id)
+    ingestion = run_ingestion(
+        pages, doc_id=doc_id, filename=filename, session_id=session_id, ai=ai
+    )
     try:
         async for event in ingestion:
             if event.get("stage") == "ready":
@@ -118,6 +124,7 @@ async def _stream_ingestion(
                     filename=filename,
                     pages=event["pages"],
                     chunks=event["chunks"],
+                    embed_model=ai.embed_model,
                 )
             yield format_event("progress", event)
     finally:
@@ -129,6 +136,7 @@ async def upload_document(
     request: Request,
     file: UploadFile = File(...),
     session_id: str = Depends(get_tenant_id),
+    ai: AI = Depends(request_ai),
 ) -> StreamingResponse | JSONResponse:
     data = await file.read()
     doc_id = str(uuid.uuid4())  # server-generated — never trust a client identifier (Req 8)
@@ -139,6 +147,11 @@ async def upload_document(
         await check_and_increment_ip_upload(client_ip(request))
         # Parsing is CPU work: on the event loop it would freeze every open stream.
         pages = await asyncio.to_thread(parse_pdf, data, max_pages=get_settings().MAX_PAGES)
+        if ai.demo:
+            await check_demo_visitor("upload", client_ip(request))
+    except AIError:
+        release_upload(session_id, doc_id)
+        raise
     except IngestValidationError as exc:
         release_upload(session_id, doc_id)
         return JSONResponse(
@@ -148,7 +161,9 @@ async def upload_document(
     filename = _sanitize_filename(file.filename or "")
 
     return StreamingResponse(
-        _stream_ingestion(pages, doc_id=doc_id, filename=filename, session_id=session_id),
+        _stream_ingestion(
+            pages, doc_id=doc_id, filename=filename, session_id=session_id, ai=ai
+        ),
         media_type="text/event-stream",
     )
 
