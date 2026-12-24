@@ -23,7 +23,7 @@ export type IngestProgressEvent =
   | { stage: 'chunking'; chunks: number }
   | { stage: 'embedding'; pct: number }
   | { stage: 'ready'; doc_id: string; filename: string; pages: number; chunks: number }
-  | { stage: 'error'; detail: string }
+  | { stage: 'error'; detail: string; code?: string }
 
 export type SourceItem = {
   n: number
@@ -39,7 +39,7 @@ export type ChatEvent =
   | { type: 'token'; seq: number; t: string }
   | { type: 'sources'; sources: SourceItem[] }
   | { type: 'done' }
-  | { type: 'error'; detail: string }
+  | { type: 'error'; detail: string; code?: string }
 
 /** The `{error, detail}` body shared by every pre-stream 4xx rejection (documents.py, rate_limit.py). */
 export type ApiErrorBody = {
@@ -59,7 +59,7 @@ export class ApiError extends Error {
 
 export type HealthStatus = {
   status: 'ok' | 'degraded'
-  qdrant: 'ok' | 'down'
+  vectors: 'ok' | 'down'
   redis: 'ok' | 'down'
   llm: 'ok' | 'down'
 }

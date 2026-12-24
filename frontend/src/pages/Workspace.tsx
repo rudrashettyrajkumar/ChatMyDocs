@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { FileText, Loader2 } from 'lucide-react'
 import { Sidebar } from '../components/Sidebar'
 import { Chat } from '../components/Chat'
@@ -11,6 +11,7 @@ import { useDocuments } from '../hooks/useDocuments'
 import { useUpload } from '../hooks/useUpload'
 import { useHealth } from '../hooks/useHealth'
 import { fetchSamplePdf } from '../api/client'
+import { takeSampleRequest } from '../lib/sample-request'
 
 const HEALTH_DOT: Record<string, string> = {
   ok: 'bg-success',
@@ -20,11 +21,12 @@ const HEALTH_DOT: Record<string, string> = {
 }
 
 export function Workspace() {
-  const { state: healthState, recheck } = useHealth()
+  const { state: healthState } = useHealth()
   const { docs, addDoc, removeDoc } = useDocuments()
   const { uploads, startUpload, dismiss } = useUpload(addDoc)
   const [sampleLoading, setSampleLoading] = useState(false)
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false)
+  const [aiPanelOpen, setAiPanelOpen] = useState(false)
 
   const handleTrySample = async () => {
     setSampleLoading(true)
@@ -36,6 +38,11 @@ export function Workspace() {
     }
   }
 
+  useEffect(() => {
+    if (takeSampleRequest()) void handleTrySample()
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the page opens
+  }, [])
+
   const uploading = Object.values(uploads).some((u) => u.stage !== 'ready' && u.stage !== 'error')
 
   const sidebarProps = {
@@ -46,6 +53,13 @@ export function Workspace() {
     onDismissUpload: dismiss,
     onTrySample: handleTrySample,
     sampleLoading,
+    aiPanelOpen,
+    onAiPanelOpen: setAiPanelOpen,
+  }
+
+  const showKeyPanel = () => {
+    setAiPanelOpen(true)
+    setMobileSidebarOpen(true) // only visible on small screens
   }
 
   return (
@@ -68,14 +82,6 @@ export function Workspace() {
         </div>
       </header>
 
-      {healthState === 'unreachable' && (
-        <div className="px-3 pt-3">
-          <ErrorBanner
-            message="Can't reach the backend right now — it may be waking up. Try again in a moment."
-            onRetry={recheck}
-          />
-        </div>
-      )}
       {healthState === 'degraded' && (
         <div className="px-3 pt-3">
           <ErrorBanner message="Some services are degraded — answers may be slower than usual." />
@@ -103,7 +109,7 @@ export function Workspace() {
           </div>
 
           <div className="flex-1 overflow-hidden">
-            <Chat hasDocuments={docs.length > 0} />
+            <Chat hasDocuments={docs.length > 0} onUseOwnKey={showKeyPanel} />
           </div>
         </div>
       </div>

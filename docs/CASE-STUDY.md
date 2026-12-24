@@ -44,12 +44,17 @@ account's ID, and every single retrieval query — enforced at one choke point i
 code, with a test asserting it — carries that filter. Same isolation guarantee, no
 per-tenant infrastructure cost.
 
+**Free models for the demo, your own key for more.** Anyone can try the demo without a
+key. The code can only send free models with the site's keys. Visitors who want another
+model enter their own OpenRouter or Groq key, which is saved
+only in their browser, sent with each question and never stored on the server.
+
 ## Result
 
-The live deployment (Railway + Cloudflare Pages, both free-tier) measures **~4.2
+An earlier deployment (Railway + Cloudflare Pages, paid models) measured **~4.2
 seconds** from PDF upload to fully searchable, and **~4.2 seconds** time-to-first-token
-on a question — both real numbers from the production deployment, not a local dev
-box. The answer streams token-by-token with heartbeats through Railway's proxy, so
+on a question — both real numbers from that deployment, not a local dev
+box. The public demo now runs on free hosting and free models and is slower. The answer streams token-by-token with heartbeats through the host's proxy, so
 even a slower answer never looks like a hang. A daily cleanup job sweeps any upload
 that crashed mid-ingestion before it could be recorded against an account, so failed
 uploads never quietly accumulate as orphaned storage.

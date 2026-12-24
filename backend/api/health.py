@@ -1,8 +1,8 @@
 """Health endpoint — per-dependency status (ARCHITECTURE §7, §9; spec E1 Req 5).
 
 UptimeRobot polls `/health` every 5 min (ARCHITECTURE §9), so every check is
-cheap: Qdrant `/collections`, a Redis GET, and the LLM gateway's `/models`
-list — reachability + auth, never a paid completion call.
+cheap: a ping of the vector store, a Redis GET, and OpenRouter's public `/models`
+list, without any key.
 
 Aggregation: one or more deps down ⇒ `degraded` (still HTTP 200, the app can
 serve whatever still works); every dep down ⇒ 503 (truly dark). Each probe has
@@ -21,15 +21,13 @@ from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 
 from backend.utils.config import get_settings
-from backend.utils.qdrant_client import QDRANT_TIMEOUT_S, get_qdrant
+from backend.utils.qdrant_client import QDRANT_TIMEOUT_S
 from backend.utils.redis_client import REDIS_TIMEOUT_S, dc_key, get_redis
+from backend.utils.vector_store import get_vector_store
 
 router = APIRouter()
 _log = logging.getLogger("docchat.health")
 
-# Cheap: OpenRouter's model catalog is a free, unauthenticated-cost GET — it
-# proves the gateway is reachable (and the key valid, since we pass it) without
-# spending a token.
 LLM_PING_TIMEOUT_S = 2.0
 _OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models"
 
@@ -37,8 +35,10 @@ _OK = "ok"
 _DOWN = "down"
 
 
-async def _check_qdrant() -> bool:
-    await asyncio.wait_for(get_qdrant().get_collections(), timeout=QDRANT_TIMEOUT_S)
+async def _check_vectors() -> bool:
+    # A sleeping Neon database needs a few seconds to answer.
+    timeout = 10.0 if get_settings().VECTOR_STORE == "pgvector" else QDRANT_TIMEOUT_S
+    await asyncio.wait_for(get_vector_store().ping(), timeout=timeout)
     return True
 
 
@@ -49,12 +49,8 @@ async def _check_redis() -> bool:
 
 
 async def _check_llm() -> bool:
-    settings = get_settings()
     async with httpx.AsyncClient(timeout=LLM_PING_TIMEOUT_S) as http:
-        resp = await http.get(
-            _OPENROUTER_MODELS_URL,
-            headers={"Authorization": f"Bearer {settings.OPENROUTER_API_KEY}"},
-        )
+        resp = await http.get(_OPENROUTER_MODELS_URL)
         resp.raise_for_status()
     return True
 
@@ -69,14 +65,25 @@ async def _probe(name: str, check: Callable[[], Awaitable[bool]]) -> str:
         return _DOWN
 
 
+@router.api_route("/livez", methods=["GET", "HEAD"])
+async def livez() -> dict[str, str]:
+    """The process is up. This is what a hosting platform should poll.
+
+    Render asks every few seconds and restarts the service when the answer is not
+    2xx. `/health` would then spend database, Redis and provider quota all day, and
+    turn an outage of those services into a restart loop.
+    """
+    return {"status": "ok"}
+
+
 @router.get("/health")
 async def health() -> JSONResponse:
-    qdrant, redis, llm = await asyncio.gather(
-        _probe("qdrant", _check_qdrant),
+    vectors, redis, llm = await asyncio.gather(
+        _probe("vectors", _check_vectors),
         _probe("redis", _check_redis),
         _probe("llm", _check_llm),
     )
-    deps = {"qdrant": qdrant, "redis": redis, "llm": llm}
+    deps = {"vectors": vectors, "redis": redis, "llm": llm}
     down = [v for v in deps.values() if v == _DOWN]
 
     if len(down) == len(deps):

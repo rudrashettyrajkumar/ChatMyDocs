@@ -12,6 +12,7 @@ from fastapi import BackgroundTasks
 from backend.agents.retrieval_agent import RetrievalResult, RetrievedChunk
 from backend.agents.rewrite_agent import Rewrite
 from backend.pipeline.chat_pipeline import run_chat_pipeline
+from backend.tests.conftest import AI
 
 _CHUNK = RetrievedChunk(
     n=1,
@@ -40,6 +41,7 @@ async def _run(question: str, filenames: list[str], history_turns=None, backgrou
             session_id="sess-1",
             history_turns=history_turns or [],
             filenames=filenames,
+            ai=AI,
             background_tasks=bg,
         )
     ]

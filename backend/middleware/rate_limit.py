@@ -3,13 +3,15 @@
 * **Documents per account**: the size of the `dc:session:{sid}:docs` set plus
   uploads still running, so parallel uploads cannot pass the check together.
 * **Uploads per IP per day**: accounts are free to create, so a per-account quota
-  alone would not protect the shared OpenRouter credit.
+  alone would not protect the server.
 * **Questions per account per day**: counted before any LLM call. Counting after
   the answer let parallel requests all pass the check.
+* **Demo mode**: calls of all visitors together per UTC day, and questions per IP
+  per day. The free limits of the provider accounts are shared by everyone.
 * **Sign-in and registration**: per IP, and per email for sign-in.
 
 If Redis is unreachable, counters fall back to this process's memory: errors
-degrade, and the credit stays protected. The container runs one worker.
+degrade, and the limits stay in force. The container runs one worker.
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ from collections.abc import Awaitable, Callable
 from fastapi import HTTPException, Request, status
 
 from backend.ingestion.errors import IngestValidationError
+from backend.utils.ai import AIError
 from backend.utils.client_ip import client_ip
 from backend.utils.config import get_settings
 from backend.utils.redis_client import dc_key, get_redis
@@ -56,7 +59,7 @@ def _hit_locally(key: str, window_s: int) -> int:
 async def _hit(key: str, window_s: int) -> int:
     """Count one request in a fixed window and return the running total.
 
-    These limits protect sign-in and the shared API credit, so a Redis outage
+    These limits protect sign-in and the shared free models, so a Redis outage
     falls back to per-process counting instead of "no limit". INCR and EXPIRE go
     in one round trip: a counter left without a TTL would block a caller forever.
     """
@@ -157,4 +160,23 @@ async def consume_question(session_id: str) -> None:
         raise QuestionLimitExceeded(
             f"Daily question limit reached ({settings.MAX_QUESTIONS_PER_DAY}/day). "
             "Please try again tomorrow."
+        )
+
+
+_INSTEAD = "Add your own API key to continue, or look at the prepared sample."
+
+
+async def take_demo_call() -> None:
+    """Count one call to a free model, before it is made, against today's total."""
+    day = time.strftime("%Y%m%d", time.gmtime())
+    if await _hit(dc_key("demo", day, "chat"), _DAY_S) > get_settings().DEMO_CHAT_DAILY:
+        raise AIError("demo_limit", f"The free demo has reached its limit for today. {_INSTEAD}")
+
+
+async def check_demo_visitor(caller_ip: str) -> None:
+    """Count one demo question of this address."""
+    limit = get_settings().DEMO_QUESTIONS_PER_IP_DAY
+    if await _hit(dc_key("demo", "ip", caller_ip), _DAY_S) > limit:
+        raise AIError(
+            "demo_limit", f"You have asked today's {limit} free demo questions. {_INSTEAD}"
         )

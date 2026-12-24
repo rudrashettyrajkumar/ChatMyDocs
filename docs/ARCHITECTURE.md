@@ -1,4 +1,17 @@
 # DOCCHAT — SOLUTION DESIGN & TECHNICAL ARCHITECTURE
+> ### v1.2 addendum (December 2026) — supersedes the model gateway, embeddings and hosting below
+> - **Two ways to answer.** Demo mode uses the site's Groq and OpenRouter keys with free
+>   models only (`backend/utils/ai.py` checks this before every request) and a daily cap.
+>   Or the visitor's own OpenRouter or Groq key, sent as a header with each question and
+>   never stored.
+> - **LiteLLM is gone.** `llm_router.py` calls both providers over plain HTTP: LiteLLM's
+>   logging keeps call parameters, keys included, and its import took a minute on 0.1 CPU.
+> - **Embeddings run on the server** (`bge-small-en-v1.5`, 384 dimensions, ONNX), so a
+>   document stays searchable whatever model answers. `RELEVANCE_THRESHOLD` is now 0.50.
+> - **Hosting:** Render (server), Neon with pgvector, Upstash, Cloudflare Pages (website).
+>   Qdrant still works.
+> - `/sample` is a prepared conversation, labelled as such, that needs no server and no AI.
+
 **v1.0 · July 4, 2026 · Budget: ₹0 extra/month (rides on existing free tiers + Railway Hobby) · Timeline: 1 week**
 
 > ### ⚠️ v1.1 addendum (auth + account model) — supersedes the "anonymous session" design below
@@ -209,6 +222,10 @@ invariant #2 carries over). Async semaphore caps concurrent LLM calls at 8.
 
 ### 5.1 One collection, payload-filtered multi-tenancy
 
+> Since December 2026 the store is chosen by `VECTOR_STORE`. The public demo uses
+> `pgvector`: the same fields as columns of `docchat_chunks` in a Neon database. Code:
+> `backend/utils/vector_store.py`.
+
 ```
 Collection: docchat_chunks   (768 dims, cosine)
 Payload:    session_id (keyword, indexed)   ← tenant isolation
@@ -287,7 +304,7 @@ POST /documents            multipart PDF → SSE progress events → final
 GET  /documents            → [{doc_id, filename, pages, chunks, uploaded_at}]
 DELETE /documents/{doc_id} → {deleted: true}     (Qdrant delete by doc_id filter + Redis)
 POST /chat/stream          {question} → SSE: {token, seq}… {event: sources}… {done}
-GET  /health               → {status, qdrant, redis, llm}
+GET  /health               → {status, vectors, redis, llm}
 ```
 
 **Rate limits (Redis, per session + per IP):** 3 documents/session, 25 questions/session/day,

@@ -1,10 +1,14 @@
-name: Cleanup orphaned Qdrant chunks
+name: Cleanup orphaned chunks
 
 # Daily orphan sweep (spec E6 Req 3, ARCHITECTURE §9): deletes ingestions that
 # never got a matching Redis doc record (see backend/scripts/cleanup_expired.py
 # for why this is "orphans", not a blanket 24h TTL — real user documents have
-# none since the auth pivot). The Qdrant API hit this makes doubles as the
-# free-tier cluster's keepalive; Redis needs nothing, its TTLs are native.
+# none since the auth pivot). With Qdrant, this is also the
+# keepalive of the free cluster; Redis needs nothing, its TTLs are native.
+#
+# Runs only when the repository variable VECTOR_STORE is set, to `pgvector` or `qdrant`.
+# Secrets: UPSTASH_URL, UPSTASH_TOKEN, and DATABASE_URL (pgvector) or QDRANT_URL and
+# QDRANT_API_KEY (qdrant).
 on:
   schedule:
     - cron: "17 3 * * *" # once a day, off the hour to avoid GH Actions' peak load
@@ -21,6 +25,7 @@ on:
 
 jobs:
   cleanup:
+    if: vars.VECTOR_STORE != ''
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -34,8 +39,10 @@ jobs:
 
       - name: Run cleanup
         env:
-          ENV: dev # only Qdrant/Redis creds are needed for this script; keeps
+          ENV: dev # only store and Redis creds are needed for this script; keeps
           # the LLM/JWT secrets (REQUIRED_IN_PROD) out of this workflow entirely
+          VECTOR_STORE: ${{ vars.VECTOR_STORE }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
           QDRANT_URL: ${{ secrets.QDRANT_URL }}
           QDRANT_API_KEY: ${{ secrets.QDRANT_API_KEY }}
           QDRANT_COLLECTION: docchat_chunks

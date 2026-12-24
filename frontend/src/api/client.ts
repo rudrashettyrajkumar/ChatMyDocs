@@ -1,8 +1,8 @@
 import { getToken, handleUnauthorized } from '../lib/auth-token'
 import type { ApiErrorBody, ChatEvent, DocSummary, HealthStatus, IngestProgressEvent } from './types'
+import { apiFetch } from './server'
+import { aiHeaders } from '../lib/ai'
 import { ApiError } from './types'
-
-const API_URL = import.meta.env.VITE_API_URL as string
 
 function authHeaders(): HeadersInit {
   const token = getToken()
@@ -52,18 +52,18 @@ async function* parseSSE(body: ReadableStream<Uint8Array>): AsyncGenerator<{ eve
 }
 
 export async function checkHealth(): Promise<HealthStatus> {
-  const res = await fetch(`${API_URL}/health`)
+  const res = await apiFetch('/health')
   return res.json()
 }
 
 export async function listDocuments(): Promise<DocSummary[]> {
-  const res = await fetch(`${API_URL}/documents`, { headers: authHeaders() })
+  const res = await apiFetch('/documents', { headers: authHeaders() })
   await throwIfError(res)
   return res.json()
 }
 
 export async function deleteDocument(docId: string): Promise<void> {
-  const res = await fetch(`${API_URL}/documents/${docId}`, {
+  const res = await apiFetch(`/documents/${docId}`, {
     method: 'DELETE',
     headers: authHeaders(),
   })
@@ -77,7 +77,7 @@ export async function* uploadDocument(
   const form = new FormData()
   form.append('file', file)
 
-  const res = await fetch(`${API_URL}/documents`, {
+  const res = await apiFetch('/documents', {
     method: 'POST',
     headers: authHeaders(),
     body: form,
@@ -92,9 +92,9 @@ export async function* uploadDocument(
 }
 
 export async function* streamChat(question: string, signal?: AbortSignal): AsyncGenerator<ChatEvent> {
-  const res = await fetch(`${API_URL}/chat/stream`, {
+  const res = await apiFetch('/chat/stream', {
     method: 'POST',
-    headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+    headers: { ...authHeaders(), ...aiHeaders(), 'Content-Type': 'application/json' },
     body: JSON.stringify({ question }),
     signal,
   })

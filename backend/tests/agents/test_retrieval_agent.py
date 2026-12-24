@@ -6,8 +6,9 @@ degradation, the low_relevance flag, and stable citation numbering.
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+import pytest
+
 from backend.agents.retrieval_agent import retrieve
-from backend.utils.embeddings import EmbeddingError
 
 _SESSION_ID = "session-a"
 
@@ -41,15 +42,15 @@ async def test_session_filter_always_present_on_every_search_call():
     )
     with (
         patch(
-            "backend.agents.retrieval_agent.embed",
+            "backend.agents.retrieval_agent.embed_questions",
             AsyncMock(return_value=[[0.1, 0.2], [0.3, 0.4]]),
         ),
         patch(
-            "backend.agents.retrieval_agent.get_qdrant",
+            "backend.utils.vector_store.get_qdrant",
             return_value=_fake_qdrant(search_mock),
         ),
     ):
-        await retrieve(["query one", "query two"], session_id=_SESSION_ID)
+        await retrieve(["query one", "query two"], _SESSION_ID)
 
     assert search_mock.await_count == 2
     for call in search_mock.await_args_list:
@@ -65,15 +66,15 @@ async def test_partial_search_failure_degrades_to_remaining_results():
     )
     with (
         patch(
-            "backend.agents.retrieval_agent.embed",
+            "backend.agents.retrieval_agent.embed_questions",
             AsyncMock(return_value=[[0.1, 0.2], [0.3, 0.4]]),
         ),
         patch(
-            "backend.agents.retrieval_agent.get_qdrant",
+            "backend.utils.vector_store.get_qdrant",
             return_value=_fake_qdrant(search_mock),
         ),
     ):
-        result = await retrieve(["query one", "query two"], session_id=_SESSION_ID)
+        result = await retrieve(["query one", "query two"], _SESSION_ID)
 
     assert [c.id for c in result.chunks] == ["b"]
     assert result.low_relevance is False
@@ -83,33 +84,30 @@ async def test_all_searches_failing_degrades_to_empty_with_low_relevance():
     search_mock = AsyncMock(side_effect=RuntimeError("qdrant unavailable"))
     with (
         patch(
-            "backend.agents.retrieval_agent.embed",
+            "backend.agents.retrieval_agent.embed_questions",
             AsyncMock(return_value=[[0.1, 0.2]]),
         ),
         patch(
-            "backend.agents.retrieval_agent.get_qdrant",
+            "backend.utils.vector_store.get_qdrant",
             return_value=_fake_qdrant(search_mock),
         ),
     ):
-        result = await retrieve(["query one"], session_id=_SESSION_ID)
+        result = await retrieve(["query one"], _SESSION_ID)
 
     assert result.chunks == []
     assert result.low_relevance is True
 
 
-async def test_embed_failure_degrades_to_empty_with_low_relevance():
-    with patch(
-        "backend.agents.retrieval_agent.embed",
-        AsyncMock(side_effect=EmbeddingError("gateway down")),
-    ):
-        result = await retrieve(["query one"], session_id=_SESSION_ID)
-
-    assert result.chunks == []
-    assert result.low_relevance is True
+async def test_embed_failure_is_raised_not_answered_as_not_covered():
+    """Regression: the app then said "your documents don't cover this"."""
+    failing = AsyncMock(side_effect=RuntimeError("no memory"))
+    with patch("backend.agents.retrieval_agent.embed_questions", failing):
+        with pytest.raises(RuntimeError):
+            await retrieve(["query one"], _SESSION_ID)
 
 
 async def test_no_queries_short_circuits_to_empty():
-    result = await retrieve([], session_id=_SESSION_ID)
+    result = await retrieve([], _SESSION_ID)
     assert result.chunks == []
     assert result.low_relevance is True
 
@@ -121,13 +119,13 @@ async def test_low_relevance_flag_reflects_best_score_vs_threshold(monkeypatch):
     get_settings.cache_clear()
     search_mock = AsyncMock(return_value=[_point("a", 0.2)])
     with (
-        patch("backend.agents.retrieval_agent.embed", AsyncMock(return_value=[[0.1]])),
+        patch("backend.agents.retrieval_agent.embed_questions", AsyncMock(return_value=[[0.1]])),
         patch(
-            "backend.agents.retrieval_agent.get_qdrant",
+            "backend.utils.vector_store.get_qdrant",
             return_value=_fake_qdrant(search_mock),
         ),
     ):
-        result = await retrieve(["low relevance query"], session_id=_SESSION_ID)
+        result = await retrieve(["low relevance query"], _SESSION_ID)
     get_settings.cache_clear()
 
     assert result.low_relevance is True
@@ -141,13 +139,13 @@ async def test_citation_numbering_stable_and_labels_span_pages():
         ]
     )
     with (
-        patch("backend.agents.retrieval_agent.embed", AsyncMock(return_value=[[0.1]])),
+        patch("backend.agents.retrieval_agent.embed_questions", AsyncMock(return_value=[[0.1]])),
         patch(
-            "backend.agents.retrieval_agent.get_qdrant",
+            "backend.utils.vector_store.get_qdrant",
             return_value=_fake_qdrant(search_mock),
         ),
     ):
-        result = await retrieve(["query"], session_id=_SESSION_ID)
+        result = await retrieve(["query"], _SESSION_ID)
 
     assert [c.n for c in result.chunks] == [1, 2]
     assert result.chunks[0].citation_label == "report.pdf, p.3"

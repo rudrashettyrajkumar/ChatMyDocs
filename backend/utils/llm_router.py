@@ -1,116 +1,48 @@
-"""The single chokepoint for every LLM call in DocChat (ARCHITECTURE §4).
+"""The single chokepoint for every chat model call.
 
-Agents NEVER import `litellm` directly — they call `complete(role, ...)` or
-`stream(role, ...)` here. Each role (`rewriter` / `answerer`) is its own LiteLLM
-deployment group, and `FALLBACK_MODEL` is a separate `<role>-fallback` group named
-in the Router's `fallbacks`. Do not register both under one name: LiteLLM treats
-that as load balancing and sends a share of normal traffic to the fallback. All
-model ids come from env via `config.py` (invariant #3).
+Agents call `complete(role, ...)` or `stream(role, ...)`; nothing else talks to a chat
+model. `AI` (see `ai.py`) says which models to use and whose key pays. In demo mode the
+targets are tried in order: a free model that is down or at its limit is replaced by the
+next one, as long as no text has reached the visitor. An own key has one target.
 
-One global `asyncio.Semaphore(MAX_CONCURRENT_LLM_CALLS)` wraps both public
-calls. For `stream()` the slot is held for the WHOLE stream lifetime (released
-in the generator's `finally`); a slot freed after mere connection setup would
-let dozens of open streams burst a provider's RPM.
+The providers' OpenAI-compatible API is called directly over HTTP. LiteLLM, used before,
+puts each call's parameters, the key included, into its logging queue, and importing it
+took about a minute on a free server.
 
-Every failover (a non-primary deployment served the call) is logged so free-
-tier usage can be reviewed.
+One global `asyncio.Semaphore(MAX_CONCURRENT_LLM_CALLS)` wraps every request. For
+`stream()` the slot is held for the WHOLE stream, which bounds the number of answers this
+small server handles at once.
+
+Every failure becomes an `AIError` without a chained cause, so no traceback can show the
+request.
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
-import threading
+import time
 from collections.abc import AsyncIterator
-from typing import TYPE_CHECKING, Any
+from contextlib import aclosing
+from typing import Any
 
-from backend.utils.config import Settings, get_settings
+import httpx
 
-if TYPE_CHECKING:
-    from litellm import Router
+from backend.middleware.rate_limit import take_demo_call
+from backend.utils.ai import AI, BASE_URLS, AIError, Target
+from backend.utils.config import get_settings
 
 _log = logging.getLogger("docchat.llm_router")
 
-# Per-role request timeout (seconds). Rewriter sits on the pre-retrieval hot
-# path (spec E4 Req 6: rewrite 6s); the answerer streams a long cited reply
-# (spec E4 Req 6: first-token 20s, generous because it covers the whole call).
-ROLE_TIMEOUTS: dict[str, float] = {
-    "rewriter": 6.0,
-    "answerer": 20.0,
+# Seconds. The rewriter sits before retrieval, so it must be quick. For the answerer,
+# "first" is the wait for the next piece of the stream and "total" bounds all of it.
+ROLE_TIMEOUTS: dict[str, tuple[float, float]] = {
+    "rewriter": (12.0, 12.0),
+    "answerer": (30.0, 120.0),
 }
 
-def _key_for(model: str, s: Settings) -> str | None:
-    """The provider credential matching a model id's `provider/` prefix.
-
-    Lets a role's env primary migrate to any provider (invariant #3) without
-    touching this module: the right key is picked from the id alone. Defaults to
-    OpenRouter, the primary gateway.
-    """
-    if model.startswith("groq/"):
-        return s.GROQ_API_KEY
-    return s.OPENROUTER_API_KEY
-
-
-def _dep(name: str, model: str, s: Settings) -> dict[str, Any]:
-    """One Router deployment: a group `name` bound to a model + its provider key."""
-    params: dict[str, Any] = {"model": model, "api_key": _key_for(model, s)}
-    if model.startswith("groq/openai/gpt-oss"):
-        # These always reason before answering; "low" keeps the first token quick.
-        params["reasoning_effort"] = "low"
-    return {"model_name": name, "litellm_params": params}
-
-
-def _fallback_name(role: str) -> str:
-    return f"{role}-fallback"
-
-
-def _build_model_list(s: Settings) -> list[dict[str, Any]]:
-    """Per role: the env primary, and the fallback under its own group name."""
-    models: list[dict[str, Any]] = []
-    for role in ROLE_TIMEOUTS:
-        models.append(_dep(role, _primary_for(role, s), s))
-        if _key_for(s.FALLBACK_MODEL, s):
-            models.append(_dep(_fallback_name(role), s.FALLBACK_MODEL, s))
-    return models
-
-
-def _build_fallbacks(s: Settings) -> list[dict[str, list[str]]]:
-    if not _key_for(s.FALLBACK_MODEL, s):
-        return []
-    return [{role: [_fallback_name(role)]} for role in ROLE_TIMEOUTS]
-
-
-_router: Router | None = None
-_router_lock = threading.Lock()
 _semaphore: asyncio.Semaphore | None = None
-
-
-def _get_router() -> Router:
-    """Build the shared Router singleton once.
-
-    Blocking: importing LiteLLM takes about ten seconds. Call it from a worker
-    thread, or the first question freezes every other request.
-    """
-    global _router
-    with _router_lock:
-        if _router is None:
-            from litellm import Router
-
-            settings = get_settings()
-            fallbacks = _build_fallbacks(settings)
-            _router = Router(
-                model_list=_build_model_list(settings),
-                fallbacks=fallbacks,
-                # Retrying the failed provider first costs about two seconds of
-                # backoff; the fallback can answer immediately.
-                num_retries=0 if fallbacks else 1,
-            )
-        return _router
-
-
-async def warm_up() -> None:
-    """Load LiteLLM at startup, so no visitor waits for it."""
-    await asyncio.to_thread(_get_router)
 
 
 def _get_semaphore() -> asyncio.Semaphore:
@@ -121,91 +53,134 @@ def _get_semaphore() -> asyncio.Semaphore:
     return _semaphore
 
 
-def _check_role(role: str) -> float:
-    """Return the role's timeout, or fail loudly on an unknown role."""
-    try:
-        return ROLE_TIMEOUTS[role]
-    except KeyError:
-        raise ValueError(f"unknown LLM role: {role!r}") from None
+class _Failed(Exception):
+    """One target failed; `status` is all that is kept of the reason."""
+
+    def __init__(self, status: int | None) -> None:
+        super().__init__(status)
+        self.status = status
 
 
-def _bare(model_id: str) -> str:
-    """Drop the `provider/` prefix so a served model compares to a config id."""
-    return model_id.split("/")[-1]
+def _body_error(body: Any) -> int | None:
+    """The status inside a 200 reply: OpenRouter reports some failures that way."""
+    code = body["error"].get("code") if isinstance(body.get("error"), dict) else None
+    return code if isinstance(code, int) else None
 
 
-def _primary_for(role: str, s: Settings) -> str:
-    """The env-configured primary model id for a role."""
-    return {"rewriter": s.REWRITER_MODEL, "answerer": s.ANSWERER_MODEL}[role]
-
-
-def _log_failover(role: str, served_model: str | None) -> None:
-    """Log a structured failover event when a non-primary deployment served."""
-    if not served_model:
-        return
-    primary = _primary_for(role, get_settings())
-    # Providers may report a dated variant, e.g. `gemini-3-flash-preview-20251217`.
-    if _bare(served_model).startswith(_bare(primary)):
-        return
-    _log.warning(
-        "llm failover",
-        extra={
-            "event": "llm_failover",
-            "role": role,
-            "from_provider": primary,
-            "to_provider": served_model,
-            "reason": "primary unavailable; served by fallback deployment",
-        },
-    )
-
-
-def _token_of(chunk: Any) -> str:
-    """Best-effort text delta from a streaming chunk ('' if none)."""
-    try:
-        return chunk.choices[0].delta.content or ""
-    except (AttributeError, IndexError, TypeError):
-        return ""
-
-
-async def complete(role: str, messages: list[dict[str, Any]], **kw: Any) -> Any:
-    """Non-streaming completion for `role`, through the semaphore + failover chain.
-
-    Returns the raw LiteLLM response (agents read `.choices[0].message.content`).
-    Acquiring/releasing the slot is scoped to the single round-trip.
-    """
-    timeout = _check_role(role)
+async def _post(
+    role: str, target: Target, messages: list[dict[str, Any]], options: dict[str, Any]
+) -> AsyncIterator[str]:
+    """One request; yields the raw lines of the reply. Raises only `_Failed`."""
+    wait, total = ROLE_TIMEOUTS[role]
+    target.check()
+    payload = {"model": target.model, "messages": messages, **target.options, **options}
+    url = f"{BASE_URLS[target.provider]}/chat/completions"
+    status: int | None = None
     async with _get_semaphore():
-        router = await asyncio.to_thread(_get_router)
-        response = await router.acompletion(
-            model=role, messages=messages, timeout=timeout, **kw
-        )
-    _log_failover(role, getattr(response, "model", None))
-    return response
+        # Not asyncio.timeout: the heartbeat reads each piece of a stream in a new task.
+        deadline = time.monotonic() + total
+        try:
+            async with (
+                httpx.AsyncClient(timeout=httpx.Timeout(wait, connect=10.0)) as http,
+                http.stream("POST", url, headers=target.headers, json=payload) as response,
+            ):
+                if response.status_code == 200:
+                    async for line in response.aiter_lines():
+                        if time.monotonic() > deadline:
+                            raise TimeoutError
+                        yield line
+                    return
+                status = response.status_code
+        except (httpx.HTTPError, TimeoutError):
+            pass
+    raise _Failed(status)
 
 
-async def stream(role: str, messages: list[dict[str, Any]], **kw: Any) -> AsyncIterator[str]:
-    """Stream text tokens for `role`, holding the semaphore for the whole stream.
+async def _tokens(lines: AsyncIterator[str]) -> AsyncIterator[str]:
+    """The text pieces of an event stream. One without any text is a failure too."""
+    empty = True
+    async for line in lines:
+        data = line.removeprefix("data:").strip()
+        if not line.startswith("data:") or data == "[DONE]":
+            continue  # blank lines, and the ": OPENROUTER PROCESSING" comments
+        try:
+            chunk = json.loads(data)
+            failed = "error" in chunk
+            status = _body_error(chunk) if failed else None
+            choices = chunk.get("choices") or [{}]
+            token = "" if failed else (choices[0].get("delta") or {}).get("content") or ""
+        except (ValueError, KeyError, TypeError, AttributeError):
+            failed, status, token = True, None, ""
+        if failed:
+            raise _Failed(status)
+        if token:
+            empty = False
+            yield token
+    if empty:
+        raise _Failed(None)
 
-    The slot is acquired before the call and released in `finally` only after the
-    last token — see the module docstring on RPM bursting. Any failure (before or
-    mid-stream) propagates to the caller, which degrades it into an SSE error event
-    (DocChat has no restart/resume contract, unlike the MyShiva reference).
-    """
-    timeout = _check_role(role)
-    sem = _get_semaphore()
-    await sem.acquire()
-    served_seen = False
+
+def _text(raw: str) -> str:
+    """The text of a reply that was not streamed."""
     try:
-        router = await asyncio.to_thread(_get_router)
-        response = await router.acompletion(
-            model=role, messages=messages, stream=True, timeout=timeout, **kw
-        )
-        async for chunk in response:
-            if not served_seen:
-                served_seen = True
-                _log_failover(role, getattr(chunk, "model", None))
-            token = _token_of(chunk)
-            if token:
-                yield token
-    finally:
-        sem.release()
+        body = json.loads(raw)
+        if "error" not in body:
+            return body["choices"][0]["message"]["content"] or ""
+        status = _body_error(body)
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+        status = None
+    raise _Failed(status)
+
+
+async def _start(role: str, ai: AI) -> tuple[Target, ...]:
+    if role not in ROLE_TIMEOUTS:
+        raise ValueError(f"unknown LLM role: {role!r}")
+    if ai.demo:
+        await take_demo_call()
+    return ai.chat(role)
+
+
+def _note(role: str, target: Target, ai: AI, status: int | None) -> AIError:
+    error = ai.error(status, target)
+    _log.warning(
+        "llm call failed: role=%s model=%s/%s status=%s code=%s",
+        role, target.provider, target.model, status, error.code,
+    )  # fmt: skip
+    return error
+
+
+async def complete(role: str, messages: list[dict[str, Any]], ai: AI, **options: Any) -> str:
+    """The reply text of one call."""
+    error: AIError | None = None
+    for target in await _start(role, ai):
+        try:
+            async with aclosing(_post(role, target, messages, options)) as lines:
+                return _text("\n".join([line async for line in lines]))
+        except _Failed as exc:
+            error = _note(role, target, ai, exc.status)
+    assert error is not None
+    raise error
+
+
+async def stream(
+    role: str, messages: list[dict[str, Any]], ai: AI, **options: Any
+) -> AsyncIterator[str]:
+    """The reply as text pieces. Once a piece is out, there is no switch to another
+    model: the visitor would read two half answers."""
+    error: AIError | None = None
+    for target in await _start(role, ai):
+        started = False
+        try:
+            async with aclosing(
+                _post(role, target, messages, {**options, "stream": True})
+            ) as lines:
+                async for token in _tokens(lines):
+                    started = True
+                    yield token
+            return
+        except _Failed as exc:
+            error = _note(role, target, ai, exc.status)
+        if started:
+            break
+    assert error is not None
+    raise error

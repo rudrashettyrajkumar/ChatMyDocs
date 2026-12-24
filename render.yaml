@@ -1,0 +1,32 @@
+# Render blueprint, free plan. Render asks for the `sync: false` values once, when the service is created.
+# The free plan sleeps after 15 idle minutes; the website shows that it is waking up.
+services:
+  - type: web
+    name: docchat-api
+    runtime: docker
+    plan: free
+    region: singapore              # cannot be changed later; the databases are there too
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /livez        # not /health: that calls every outside service
+    autoDeployTrigger: checksPass  # deploy main once CI is green
+    envVars:
+      - key: ENV
+        value: "prod"
+      - key: CLIENT_IP_HEADER
+        value: "CF-Connecting-IP"  # Cloudflare, in front of Render, sets it and rejects forged ones
+      - key: FRONTEND_ORIGIN
+        value: "https://docchat-98q.pages.dev"  # the website allowed to call this API
+      - key: JWT_SECRET
+        generateValue: true
+      - key: VECTOR_STORE
+        value: "pgvector"  # Qdrant Cloud asks for a card, even for the free cluster
+      - key: DATABASE_URL
+        sync: false  # Neon connection string
+      - key: UPSTASH_URL
+        sync: false  # the REST URL
+      - key: UPSTASH_TOKEN
+        sync: false  # the REST token
+      - key: OPENROUTER_API_KEY
+        sync: false  # demo mode; the code sends free models only with this key
+      - key: GROQ_API_KEY
+        sync: false  # demo mode; keep the Groq account on the free plan

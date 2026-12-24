@@ -1,4 +1,5 @@
 import { Sparkles } from 'lucide-react'
+import { AiPanel } from './AiPanel'
 import { Dropzone } from './Dropzone'
 import { DocCard } from './DocCard'
 import { IngestProgress } from './IngestProgress'
@@ -15,6 +16,8 @@ type Props = {
   onDismissUpload: (id: number) => void
   onTrySample: () => void
   sampleLoading: boolean
+  aiPanelOpen: boolean
+  onAiPanelOpen: (open: boolean) => void
 }
 
 export function Sidebar({
@@ -25,12 +28,15 @@ export function Sidebar({
   onDismissUpload,
   onTrySample,
   sampleLoading,
+  aiPanelOpen,
+  onAiPanelOpen,
 }: Props) {
   const atLimit = docs.length >= MAX_DOCS_PER_SESSION
   const pendingUploads = Object.entries(uploads).filter(([, u]) => u.stage !== 'ready')
 
   return (
-    <div className="flex h-full flex-col gap-4 p-4">
+    <div className="flex h-full flex-col gap-4 overflow-y-auto p-4">
+      <AiPanel open={aiPanelOpen} onOpenChange={onAiPanelOpen} />
       <div>
         <h2 className="mb-3 text-xs font-bold uppercase tracking-wider text-foreground-muted">
           Documents
@@ -51,7 +57,7 @@ export function Sidebar({
         </button>
       </div>
 
-      <div className="flex-1 space-y-2 overflow-y-auto">
+      <div className="flex-1 space-y-2">
         {pendingUploads.map(([id, upload]) => (
           <div key={id} className="rounded-lg bg-surface-muted p-3">
             <p className="mb-1.5 truncate text-sm font-medium" title={upload.file.name}>

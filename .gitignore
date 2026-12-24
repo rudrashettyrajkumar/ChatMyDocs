@@ -25,3 +25,6 @@ frontend/dist/
 
 # Local working data / session transcripts — not source, never committed.
 ClaudeSessions/
+
+# The local embedding model: python -m backend.utils.local_embeddings models
+models/

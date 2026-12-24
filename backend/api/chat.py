@@ -11,14 +11,21 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import APIRouter, BackgroundTasks, Depends
+from fastapi import APIRouter, BackgroundTasks, Depends, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from backend.api.deps import get_tenant_id
-from backend.middleware.rate_limit import QuestionLimitExceeded, consume_question
+from backend.middleware.rate_limit import (
+    QuestionLimitExceeded,
+    check_demo_visitor,
+    consume_question,
+)
 from backend.pipeline.chat_pipeline import run_chat_pipeline
 from backend.services.history import load_turns
+from backend.utils.ai import AI, request_ai
+from backend.utils.client_ip import client_ip
+from backend.utils.guardrails import check_input
 from backend.utils.redis_client import dc_key, get_redis
 from backend.utils.text import CleanText
 
@@ -39,13 +46,8 @@ async def _document_filenames(session_id: str) -> list[str]:
     redis = get_redis()
     try:
         doc_ids = await redis.smembers(dc_key("session", session_id, "docs"))
-        filenames: list[str] = []
-        for doc_id in doc_ids:
-            doc = await redis.hgetall(dc_key("doc", doc_id))
-            filename = doc.get("filename")
-            if filename:
-                filenames.append(filename)
-        return filenames
+        docs = [await redis.hgetall(dc_key("doc", doc_id)) for doc_id in doc_ids]
+        return [doc["filename"] for doc in docs if doc.get("filename")]
     except Exception as exc:  # noqa: BLE001 — a Redis outage must not break chat
         _log.warning("failed to load document list; degrading to empty", extra={"error": str(exc)})
         return []
@@ -54,8 +56,10 @@ async def _document_filenames(session_id: str) -> list[str]:
 @router.post("/chat/stream", response_model=None)
 async def chat_stream(
     body: ChatRequest,
+    request: Request,
     background_tasks: BackgroundTasks,
     session_id: str = Depends(get_tenant_id),
+    ai: AI = Depends(request_ai),
 ) -> StreamingResponse | JSONResponse:
     try:
         await consume_question(session_id)
@@ -65,6 +69,9 @@ async def chat_stream(
         )
 
     filenames = await _document_filenames(session_id)
+    # Canned replies (no documents, blocked message) use no model, so they do not count.
+    if ai.demo and filenames and check_input(body.question) is None:
+        await check_demo_visitor(client_ip(request))
     history_turns = await load_turns(session_id)
 
     return StreamingResponse(
@@ -73,6 +80,7 @@ async def chat_stream(
             session_id=session_id,
             history_turns=history_turns,
             filenames=filenames,
+            ai=ai,
             background_tasks=background_tasks,
         ),
         media_type="text/event-stream",

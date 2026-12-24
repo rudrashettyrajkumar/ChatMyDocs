@@ -9,10 +9,11 @@ client-facing `README.md` (demo link, GIF, architecture diagram, case study) is 
 - Python 3.12 (backend venv already at `.venv/`)
 - Node 18+ and npm (frontend)
 - A `.env` in the repo root with real credentials — see `.env.example` for the list.
-  Required to actually boot the stateful endpoints: `OPENROUTER_API_KEY`,
-  `GROQ_API_KEY`, `QDRANT_URL`, `QDRANT_API_KEY`, `UPSTASH_URL`, `UPSTASH_TOKEN`.
-  (DocChat reuses the same OpenRouter/Groq/Qdrant/Upstash accounts as MyShiva —
-  just a new Qdrant collection and a `dc:` Redis key prefix, no new accounts needed.)
+  Required: `UPSTASH_URL`, `UPSTASH_TOKEN` and a vector store (`VECTOR_STORE=pgvector`
+  with `DATABASE_URL`, or `QDRANT_URL` and `QDRANT_API_KEY`). `GROQ_API_KEY` and
+  `OPENROUTER_API_KEY` are only for the demo mode; without them, enter your own key on
+  the website.
+- The embedding model, once: `.venv/bin/python -m backend.utils.local_embeddings models`
 
 ## Backend
 
@@ -21,12 +22,12 @@ cd /mnt/d/PortfolioProjects/DocChat
 .venv/bin/uvicorn backend.main:app --reload --port 8000
 ```
 
-First boot creates the `docchat_chunks` Qdrant collection + indexes automatically
+First boot creates the Postgres table or the Qdrant collection automatically
 (`backend/scripts/create_collection.py`, called from `main.py` on startup) — this is a
-one-time, idempotent setup against your real cluster, takes a few seconds.
+one-time, idempotent setup against your real store, takes a few seconds.
 
 Verify it's up: `curl http://localhost:8000/health` → expect
-`{"status":"ok","qdrant":"ok","redis":"ok","llm":"ok"}`. If any dep shows `"down"`,
+`{"status":"ok","vectors":"ok","redis":"ok","llm":"ok"}`. If any dep shows `"down"`,
 double check that value in `.env`.
 
 ## Frontend

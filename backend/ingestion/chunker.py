@@ -58,6 +58,7 @@ class _Unit:
     text: str
     page: int
     tokens: int
+    continues: bool = False  # the same paragraph as the unit before it
 
 
 def _paragraphs(page_no: int, text: str) -> list[_Unit]:
@@ -79,7 +80,8 @@ def _hard_split(unit: _Unit, budget: int) -> list[_Unit]:
     pieces: list[_Unit] = []
     for start in range(0, len(tokens), budget):
         window = tokens[start : start + budget]
-        pieces.append(_Unit(text=enc.decode(window), page=unit.page, tokens=len(window)))
+        text = enc.decode(window)
+        pieces.append(_Unit(text, unit.page, len(window), continues=start > 0))
     return pieces
 
 
@@ -99,15 +101,26 @@ def _overlap_tail(units: list[_Unit], overlap_tokens: int) -> list[_Unit]:
     for unit in reversed(units):
         if total >= overlap_tokens:
             break
+        if unit.tokens > 2 * overlap_tokens:
+            # Only its end. In many PDFs a whole page is one paragraph: carrying it over
+            # complete repeated the page and made citations name two pages.
+            tokens = _encoding().encode(unit.text)[-(overlap_tokens - total) :]
+            text = _encoding().decode(tokens).partition(" ")[2]  # drop the cut word
+            if text:
+                tail.insert(0, _Unit(text=text, page=unit.page, tokens=count_tokens(text)))
+            break
         tail.insert(0, unit)
         total += unit.tokens
     return tail
 
 
 def _finalize(units: list[_Unit], chunk_index: int) -> Chunk:
+    text = units[0].text
+    for unit in units[1:]:
+        text += unit.text if unit.continues else f"\n\n{unit.text}"
     return Chunk(
         chunk_index=chunk_index,
-        text="\n\n".join(u.text for u in units),
+        text=text.strip(),
         page_start=min(u.page for u in units),
         page_end=max(u.page for u in units),
         token_count=sum(u.tokens for u in units),
@@ -124,7 +137,9 @@ def chunk_pages(pages: list[tuple[int, str]]) -> list[Chunk]:
     budget = settings.CHUNK_TOKENS
     overlap = settings.CHUNK_OVERLAP
 
-    units = _units_for_pages(pages, budget)
+    # Pieces leave room for the overlap, so that no chunk exceeds the budget: the embedding
+    # model ignores everything after its 512 tokens.
+    units = _units_for_pages(pages, budget - overlap)
     if not units:
         return []
 
@@ -135,6 +150,8 @@ def chunk_pages(pages: list[tuple[int, str]]) -> list[Chunk]:
         if current and current_tokens + unit.tokens > budget:
             chunks.append(_finalize(current, len(chunks)))
             current = _overlap_tail(current, overlap)
+            while current and sum(u.tokens for u in current) + unit.tokens > budget:
+                current.pop(0)
             current_tokens = sum(u.tokens for u in current)
         current.append(unit)
         current_tokens += unit.tokens

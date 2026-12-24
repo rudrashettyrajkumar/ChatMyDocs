@@ -65,7 +65,7 @@ export function Dropzone({ onFile, disabled }: Props) {
       >
         <UploadCloud className="size-6 text-brand" aria-hidden="true" />
         <p className="text-sm font-medium">Drag a PDF here, or click to browse</p>
-        <p className="text-sm text-foreground-muted">Up to {MAX_DOC_MB}MB</p>
+        <p className="text-sm text-foreground-muted">Up to 30 pages and {MAX_DOC_MB} MB</p>
       </div>
       <input
         ref={inputRef}

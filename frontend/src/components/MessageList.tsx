@@ -1,15 +1,20 @@
+import { useEffect, useRef } from 'react'
+import { Link } from 'react-router-dom'
 import ReactMarkdown from 'react-markdown'
 import type { Components } from 'react-markdown'
 import { Loader2 } from 'lucide-react'
 import type { Turn } from '../hooks/useChatStream'
 import { CitationChip } from './CitationChip'
 import { ErrorBanner } from './ErrorBanner'
+import { AI_ERRORS } from '../lib/ai'
 import { annotateCitations, CITATION_HREF } from '../lib/citations'
 
 type Props = {
   turns: Turn[]
   onCitationClick: (turnId: number, n: number) => void
-  onRetry: (turnId: number) => void
+  onRetry?: (turnId: number) => void
+  /** Opens the place where the visitor enters their own key. */
+  onUseOwnKey?: () => void
 }
 
 function markdownComponents(turnId: number, onCitationClick: Props['onCitationClick']): Components {
@@ -28,9 +33,23 @@ function markdownComponents(turnId: number, onCitationClick: Props['onCitationCl
   }
 }
 
-export function MessageList({ turns, onCitationClick, onRetry }: Props) {
+export function MessageList({ turns, onCitationClick, onRetry, onUseOwnKey }: Props) {
+  const list = useRef<HTMLDivElement>(null)
+  const last = turns[turns.length - 1]
+
+  // Keep the newest text in view: always for a new question, then only while the reader
+  // has not scrolled up.
+  useEffect(() => {
+    const box = list.current?.parentElement
+    if (box) box.scrollTop = box.scrollHeight
+  }, [turns.length])
+  useEffect(() => {
+    const box = list.current?.parentElement
+    if (box && box.scrollHeight - box.scrollTop - box.clientHeight < 160) box.scrollTop = box.scrollHeight
+  }, [last?.answer, last?.status])
+
   return (
-    <div className="flex flex-col gap-6 px-4 py-6">
+    <div ref={list} className="flex flex-col gap-6 px-4 py-6">
       {turns.map((turn) => {
         const displayText =
           turn.status === 'streaming' || turn.status === 'reconnecting'
@@ -72,8 +91,21 @@ export function MessageList({ turns, onCitationClick, onRetry }: Props) {
                 <div className="mt-2">
                   <ErrorBanner
                     message={turn.detail ?? 'Something went wrong.'}
-                    onRetry={turn.status === 'error' ? () => onRetry(turn.id) : undefined}
-                  />
+                    onRetry={turn.status === 'error' && onRetry ? () => onRetry(turn.id) : undefined}
+                  >
+                    {turn.code && AI_ERRORS.has(turn.code) && (
+                      <>
+                        {onUseOwnKey && (
+                          <button onClick={onUseOwnKey} className="font-semibold text-brand hover:underline">
+                            Key and model
+                          </button>
+                        )}
+                        <Link to="/sample" className="font-semibold text-brand hover:underline">
+                          Prepared sample
+                        </Link>
+                      </>
+                    )}
+                  </ErrorBanner>
                 </div>
               )}
             </div>

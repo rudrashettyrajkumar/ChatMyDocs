@@ -1,15 +1,17 @@
 # Runtime: direct dependencies only (featherweight container: no torch, no
-# sentence-transformers; embeddings and LLMs are external APIs). The image and CI
+# sentence-transformers). LLMs are external APIs; a small embedding model runs on the CPU. The image and CI
 # install the lock files. After editing this file or requirements-dev.txt, run
 # scripts/lock.sh.
 fastapi==0.139.0
 uvicorn[standard]==0.51.0
-litellm==1.115.0
-tokenizers<1              # 1.0 removed methods that litellm's token counting calls
 qdrant-client==1.18.0
+asyncpg==0.31.0           # only for VECTOR_STORE=pgvector
 httpx>=0.28.1,<1
 pydantic-settings==2.14.2
 python-multipart==0.0.37
 pymupdf>=1.26,<2
 tiktoken==0.14.0
+onnxruntime~=1.27         # the embedding model, see backend/utils/local_embeddings.py
+tokenizers<1
+numpy>=2,<3
 PyJWT==2.15.1             # HS256 JWT minting/verification (auth)

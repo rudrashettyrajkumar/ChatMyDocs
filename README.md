@@ -24,19 +24,19 @@ so instead of guessing.
 └──────────────────────────┬──────────────────────────────────────┘
                            │ HTTPS + SSE
 ┌──────────────────────────▼──────────────────────────────────────┐
-│  BACKEND — FastAPI on Railway (plain Python asyncio, no        │
+│  BACKEND — FastAPI on Render (plain Python asyncio, no         │
 │  LangChain) · email/password auth · own HS256 JWT               │
 └───┬──────────────┬──────────────┬──────────────┬────────────────┘
     │              │              │              │
-┌───▼──────┐ ┌─────▼───┐ ┌────────▼───┐ ┌────────▼────────┐
-│OpenRouter│ │  Groq   │ │   Qdrant   │ │  Upstash Redis  │
-│(LLM +    │ │(failover│ │   Cloud    │ │ (chat history + │
-│ embed)   │ │provider)│ │  (free)    │ │  rate limits)   │
-└──────────┘ └─────────┘ └────────────┘ └─────────────────┘
+┌───▼──────┐ ┌─────▼────┐ ┌───────▼────┐ ┌────────▼────────┐
+│   Groq   │ │OpenRouter│ │  pgvector  │ │  Upstash Redis  │
+│(answers) │ │(fallback │ │  on Neon,  │ │ (chat history + │
+│          │ │or own key│ │ or Qdrant  │ │  rate limits)   │
+└──────────┘ └──────────┘ └────────────┘ └─────────────────┘
 ```
 
 PDF → PyMuPDF parse (the file itself is never stored) → token-aware chunking →
-batched embeddings → Qdrant. A question goes through a lightweight rewrite step,
+embeddings made on the server's own CPU → vector store. A question goes through a lightweight rewrite step,
 multi-query retrieval fused with **Reciprocal Rank Fusion (RRF)**, then a streamed,
 citation-grounded answer.
 
@@ -50,14 +50,19 @@ citation-grounded answer.
   monotonic sequence IDs on every token so a client can detect gaps, and every
   failure mode (guardrail block, LLM timeout, embedding failure) resolves to a
   valid terminal SSE event, never a hung connection or a raw stack trace.
-- **Provider failover** — every LLM call goes to OpenRouter and moves to Groq when
-  that fails (LiteLLM Router). A test takes the first provider down and still
-  expects cited answers. Embeddings have no second provider: vectors from two
-  models are not comparable.
+- **A free demo that cannot cost money by mistake** — visitors without a key use the
+  site's keys, with free models only. The check sits right before every request, startup
+  fails on a paid demo model, and a daily cap plus a limit per visitor protect the quota.
+  When a model is busy, the next free one takes over.
+- **Bring your own key** — a visitor can use an OpenRouter or Groq key and choose the
+  model. The key is saved only in the browser, sent with each question and never stored on the
+  server. Tests check that it never reaches logs, Redis, Postgres or a reply.
+- **Local embeddings** — `bge-small-en-v1.5` (int8 ONNX, 34 MB) runs on the CPU, so
+  uploading and searching need no key and have no provider quota.
 - **Injection/jailbreak guardrail** — a zero-cost regex rail runs *before* any
   model call; a blocked message never reaches an LLM and is never written to
   chat history, so a prompt-injection attempt can't poison future turns.
-- **Session isolation + orphan cleanup** — every Qdrant search carries a
+- **Session isolation + orphan cleanup** — every vector search carries a
   tenant filter keyed on the authenticated account, so one user can never see
   another's documents; a daily job sweeps any ingestion that crashed before it
   could be recorded against an account, so failed uploads never leak as
@@ -65,12 +70,16 @@ citation-grounded answer.
 
 ## Measured, not made up
 
-Measured against an earlier Railway deployment (`sample.pdf`, 15 pages / 25 chunks):
+Measured on the live demo (https://docchat-98q.pages.dev) on 25 December 2026, single runs
+in a browser, on free hosting and free models:
 
 | Metric | Measured value |
 |---|---|
-| Ingest time (upload → searchable) | **~4.2s** |
-| Time-to-first-token (question → first streamed word) | **~4.2s** |
+| Sample document open and ready, server awake | **~8 s** |
+| Same, after the free server had gone to sleep | **~35 s** |
+| Question → complete, cited answer | **~2 s** |
+
+At Render's 0.1 CPU limit, simulated locally, an uploaded PDF takes about 6 s a page.
 
 (Re-run yourself: `./scripts/smoke.sh <backend-url>` prints the live upload/chat
 timeline; see `docs/CASE-STUDY.md` for the measurement method.)
@@ -78,13 +87,19 @@ timeline; see `docs/CASE-STUDY.md` for the measurement method.)
 ## Local setup
 
 **Prerequisites:** Python 3.12, Node 22+, and a `.env` with real credentials (see
-`.env.example` — OpenRouter, Groq, Qdrant Cloud, and Upstash Redis all have free
-tiers this project fits inside).
+`.env.example` — Upstash Redis and a vector store; Groq and OpenRouter keys are optional
+and only needed for the demo mode).
+
+**Vector store:** `VECTOR_STORE=pgvector` with a `DATABASE_URL` uses Postgres; the app
+creates its table. `VECTOR_STORE=qdrant`, the default, uses Qdrant. The public demo is set
+up for pgvector on a free Neon database, because Qdrant Cloud asked for a payment card in
+December 2026 even for its free cluster. The same tests run against both.
 
 ```bash
 # Backend
 cd DocChat
 python -m venv .venv && .venv/bin/pip install --require-hashes -r requirements-dev.lock
+.venv/bin/python -m backend.utils.local_embeddings models   # once: the embedding model
 .venv/bin/uvicorn backend.main:app --reload --port 8000
 # → curl http://localhost:8000/health
 
@@ -96,14 +111,15 @@ npm run dev
 ```
 
 Tests: `.venv/bin/pytest` and `.venv/bin/ruff check .`; `npm test` in `frontend/`.
-`backend/tests/integration` runs the real app, LiteLLM, PDF parser and an in-memory
-Qdrant against a local stand-in for the remote APIs. No test calls a live API.
+`backend/tests/integration` runs the real app, PDF parser and an in-memory Qdrant against
+a local stand-in for the remote APIs. No test calls a live API. Set
+`TEST_DATABASE_URL` to a Postgres with pgvector to run the vector store tests there too.
 
 ## Limitations & next steps
 
 - **No OCR** — scanned/image-only PDFs are rejected with a clear message, not
   silently mis-parsed. Real OCR (e.g. an external service) is a natural v2 add.
-- **English only** — the chunker and prompts aren't tuned for other languages yet.
+- **English only** — the embedding model, the chunker and the prompts aren't tuned for other languages yet.
 - **No reranker** — retrieval quality comes from RRF fusion over multiple
   rewritten queries, not a cross-encoder reranking pass. Works well at this
   document scale; a reranker would be the next lever for larger corpora.
@@ -113,7 +129,7 @@ Qdrant against a local stand-in for the remote APIs. No test calls a live API.
 
 ## Stack
 
-FastAPI · Qdrant Cloud · Upstash Redis · LiteLLM (OpenRouter → Groq) ·
-`gemini-embedding-001` · PyMuPDF · React 18 + Vite + Tailwind · Railway ·
+FastAPI · Postgres with pgvector (or Qdrant) · Upstash Redis · Groq and OpenRouter over
+plain HTTP · `bge-small-en-v1.5` on ONNX Runtime · PyMuPDF · React 18 + Vite + Tailwind · Render ·
 Cloudflare Pages. Full design: `docs/ARCHITECTURE.md`. Case study for the
 non-technical version: `docs/CASE-STUDY.md`.

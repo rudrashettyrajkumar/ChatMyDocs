@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   ArrowRight,
@@ -10,6 +11,8 @@ import {
 } from 'lucide-react'
 import { Logo } from '../components/ui/Logo'
 import { Button } from '../components/ui/Button'
+import { useAuth } from '../auth/AuthContext'
+import { ApiError } from '../api/types'
 import { ThemeToggle } from '../components/ui/ThemeToggle'
 
 const FEATURES = [
@@ -31,12 +34,27 @@ const FEATURES = [
 ]
 
 const STEPS = [
-  { icon: Upload, title: 'Upload a PDF', body: 'Drag in a report, contract, or paper — up to 100 pages.' },
+  { icon: Upload, title: 'Upload a PDF', body: 'Drag in a report, contract, or paper — up to 30 pages.' },
   { icon: Sparkles, title: 'Ask anything', body: 'Summaries, key numbers, buried clauses — in plain language.' },
   { icon: FileText, title: 'Trust the answer', body: 'Follow the page citations straight back to the source.' },
 ]
 
 export function Landing() {
+  const { startDemo } = useAuth()
+  const [starting, setStarting] = useState(false)
+  const [demoError, setDemoError] = useState<string | null>(null)
+
+  const tryDemo = async () => {
+    setStarting(true)
+    setDemoError(null)
+    try {
+      await startDemo()
+    } catch (err) {
+      setDemoError(err instanceof ApiError ? err.message : 'Could not start the demo. Please try again.')
+      setStarting(false)
+    }
+  }
+
   return (
     <div className="min-h-dvh">
       {/* Nav */}
@@ -73,18 +91,25 @@ export function Landing() {
           retrieval pipeline built for accuracy, not guesswork.
         </p>
         <div className="mt-9 flex flex-col items-center justify-center gap-3 sm:flex-row">
-          <Link to="/register" className="w-full sm:w-auto">
-            <Button size="lg" className="w-full sm:w-auto">
-              Start for free
-              <ArrowRight className="size-4" aria-hidden />
-            </Button>
-          </Link>
-          <Link to="/login" className="w-full sm:w-auto">
+          <Button size="lg" className="w-full sm:w-auto" loading={starting} onClick={tryDemo}>
+            Try it with a sample document
+            <ArrowRight className="size-4" aria-hidden />
+          </Button>
+          <Link to="/sample" className="w-full sm:w-auto">
             <Button variant="secondary" size="lg" className="w-full sm:w-auto">
-              Sign in
+              See a prepared sample
             </Button>
           </Link>
         </div>
+        <p className="mt-3 text-sm text-foreground-muted">
+          No sign-up and no key needed. The live demo runs on free AI models with a daily limit; you
+          can also use your own OpenRouter or Groq key.
+        </p>
+        {demoError && (
+          <p role="alert" className="mt-3 text-sm text-destructive">
+            {demoError}
+          </p>
+        )}
 
         {/* Floating app preview */}
         <div className="relative mx-auto mt-16 max-w-3xl">
@@ -166,7 +191,7 @@ export function Landing() {
       </section>
 
       <footer className="mx-auto max-w-6xl px-5 py-10 text-center text-sm text-foreground-muted">
-        Built by Raj · FastAPI · Qdrant · RRF · SSE ·{' '}
+        Built by Raj · FastAPI · pgvector · RRF · SSE ·{' '}
         <a
           href="https://github.com/rudrashettyrajkumar/ChatMyDocs"
           target="_blank"

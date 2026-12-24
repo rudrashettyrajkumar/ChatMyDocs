@@ -1,15 +1,17 @@
 import { AlertTriangle } from 'lucide-react'
+import type { ReactNode } from 'react'
 
 type Props = {
   message: string
   onRetry?: () => void
+  children?: ReactNode
 }
 
-export function ErrorBanner({ message, onRetry }: Props) {
+export function ErrorBanner({ message, onRetry, children }: Props) {
   return (
-    <div className="flex items-center gap-3 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-foreground">
+    <div className="flex flex-wrap items-center gap-3 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-foreground">
       <AlertTriangle className="size-5 shrink-0 text-destructive" aria-hidden="true" />
-      <span className="flex-1">{message}</span>
+      <span className="min-w-48 flex-1">{message}</span>
       {onRetry && (
         <button
           onClick={onRetry}
@@ -18,6 +20,7 @@ export function ErrorBanner({ message, onRetry }: Props) {
           Retry
         </button>
       )}
+      {children}
     </div>
   )
 }

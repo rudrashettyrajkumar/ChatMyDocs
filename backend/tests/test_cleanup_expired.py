@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from backend.scripts import cleanup_expired
+from backend.utils import vector_store
 
 
 def _point(doc_id: str) -> SimpleNamespace:
@@ -54,7 +55,7 @@ def patch_clients(monkeypatch):
     def _patch(*, points: list[SimpleNamespace], existing_doc_ids: set[str]):
         qdrant = FakeQdrant(points)
         redis = FakeRedis(existing_doc_ids)
-        monkeypatch.setattr(cleanup_expired, "get_qdrant", lambda: qdrant)
+        monkeypatch.setattr(vector_store, "get_qdrant", lambda: qdrant)
         monkeypatch.setattr(cleanup_expired, "get_redis", lambda: redis)
         return qdrant, redis
 

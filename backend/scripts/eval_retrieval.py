@@ -1,7 +1,6 @@
 """Retrieval quality eval harness (spec E3 Req 6) — NOT a pytest suite.
 
-Run deliberately, against LIVE Qdrant + LIVE OpenRouter embeddings, once
-`.env` is filled in with real credentials:
+Run deliberately, with the vector store configured in `.env`. No AI key is needed:
 
     python -m backend.scripts.eval_retrieval
 
@@ -41,8 +40,8 @@ from backend.ingestion.chunker import chunk_pages
 from backend.ingestion.parser import parse_pdf
 from backend.scripts.create_collection import ensure_collection
 from backend.utils.config import get_settings
-from backend.utils.embeddings import embed
-from backend.utils.qdrant_client import get_qdrant
+from backend.utils.embeddings import embed_passages
+from backend.utils.vector_store import Point, get_vector_store
 
 _ROOT = Path(__file__).resolve().parents[2]
 _SAMPLE_PDF = _ROOT / "sample" / "sample.pdf"
@@ -74,13 +73,11 @@ async def _ingest_sample() -> int:
     pages = parse_pdf(data, max_pages=settings.MAX_PAGES)
     chunks = chunk_pages(pages)
     texts = [c.text for c in chunks]
-    vectors = await embed(texts)
-
-    from qdrant_client import models
+    vectors = await embed_passages(texts)
 
     created_at = time.time()
     points = [
-        models.PointStruct(
+        Point(
             id=_point_id(chunk.chunk_index),
             vector=vector,
             payload={
@@ -96,7 +93,7 @@ async def _ingest_sample() -> int:
         )
         for chunk, vector in zip(chunks, vectors, strict=True)
     ]
-    await get_qdrant().upsert(collection_name=settings.QDRANT_COLLECTION, points=points)
+    await get_vector_store().upsert(points)
     return len(points)
 
 
@@ -124,7 +121,7 @@ async def _run_questions() -> tuple[int, int, list[dict[str, Any]]]:
     questions = json.loads(_QUESTIONS_PATH.read_text(encoding="utf-8"))
     records: list[dict[str, Any]] = []
     for q in questions:
-        result = await retrieve([q["question"]], session_id=_EVAL_SESSION_ID)
+        result = await retrieve([q["question"]], _EVAL_SESSION_ID)
         hit, reason = _score(q, result)
         records.append({"question": q, "result": result, "hit": hit, "reason": reason})
     hits = sum(1 for r in records if r["hit"])
@@ -175,7 +172,7 @@ async def main() -> int:
     chunk_count = await _ingest_sample()
     print(f"Ingested {chunk_count} chunks from {_EVAL_FILENAME}.")
 
-    print("Running eval questions against live Qdrant...")
+    print("Running eval questions against the live vector store...")
     hits, total, records = await _run_questions()
     _write_report(hits, total, records)
     print(f"Result: {hits}/{total} — report written to {_REPORT_PATH}")

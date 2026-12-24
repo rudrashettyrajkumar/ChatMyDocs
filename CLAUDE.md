@@ -1,6 +1,6 @@
 # DocChat — Project Memory
 
-Portfolio Project #1: "Chat with your documents" — PDF upload → Qdrant → streamed,
+Portfolio Project #1: "Chat with your documents" — PDF upload → vector search → streamed,
 page-cited answers. A generalized, demo-grade version of the MyShiva RAG pipeline.
 Goal: live demo + Loom video that wins freelance clients. Built in ~1 week.
 
@@ -13,25 +13,28 @@ Goal: live demo + Loom video that wins freelance clients. Built in ~1 week.
   `/mnt/d/PortfolioProjects/MyShiva/backend/`
 
 ## Hard constraints
-- ₹0 incremental cost: existing Railway Hobby, Qdrant free cluster, Upstash free,
-  OpenRouter credit. Never add a paid service without flagging it.
-- **No LangChain/LangGraph/agent frameworks.** Plain Python asyncio + FastAPI + LiteLLM.
-  This is a deliberate, documented decision — it's also a portfolio talking point.
-- Container stays stateless and featherweight: no local ML models, no files on disk;
-  PDFs are parsed in memory, only vectors + Redis metadata persist.
+- Free plans only: Render (512 MB, 0.1 CPU), Neon, Upstash, Cloudflare Pages, and free AI
+  models. Never add a paid service without flagging it.
+- **No LangChain/LangGraph/agent frameworks, no LiteLLM.** Plain Python asyncio + FastAPI,
+  and direct HTTP calls to the providers (`utils/llm_router.py` says why).
+- The server's own AI keys pay for free models only; `Target.check` in `utils/ai.py`
+  enforces it. A visitor's own key is never stored, logged or put in an error message.
+- The container is stateless: PDFs are parsed in memory, only vectors + Redis metadata
+  persist. The one local model is the small embedding model that the image ships.
 
 ## Stack (locked)
-FastAPI on Railway · Qdrant Cloud (collection `docchat_chunks`, 768-dim cosine) ·
-Upstash Redis (`dc:` prefix) · LiteLLM Router (OpenRouter → Groq) ·
-gemini-embedding-001 @ 768 · PyMuPDF · React 18 + Vite + Tailwind + react-router on
-Cloudflare Pages.
+FastAPI on Render, Singapore (`docchat-api`, https://docchat-api-d90p.onrender.com) ·
+Postgres with pgvector on Neon (`docchat_chunks`; `VECTOR_STORE=qdrant` still works) ·
+Upstash Redis (`dc:` prefix) · demo answers from Groq, then OpenRouter ·
+bge-small-en-v1.5 embeddings on the server's CPU, 384 dimensions · PyMuPDF ·
+React 18 + Vite + Tailwind + react-router on Cloudflare Pages.
 
 ## Auth & tenancy (added post-E-design, overrides original "no auth")
 Self-contained **email/password auth**, no external provider: users live in Upstash
 (`dc:user:{email}` + `dc:userid:{id}`, bcrypt-free PBKDF2 hashing via stdlib), and we
 mint our OWN HS256 JWT (`JWT_SECRET`, 7-day). Login is required for everything. The
 authenticated **user id is the tenant key** — it is what threads through the code as
-`session_id` and scopes every Qdrant search + `dc:*` key. Documents and chat history
+`session_id` and scopes every vector search + `dc:*` key. Documents and chat history
 **persist with the account** (no TTL); only the per-day rate-limit counters expire.
 Frontend: `/` landing, `/login`, `/register`, protected `/app`; JWT in localStorage,
 sent as `Authorization: Bearer`; a 401 logs the user out. Light-first colorful
@@ -40,8 +43,8 @@ glassmorphism UI with a dark-mode toggle (see `docs/DESIGN-SYSTEM.md`).
 ## Non-negotiable invariants
 1. **Input guardrail runs before any LLM call**; blocked messages never reach a model
    and are never stored in history. Tests assert zero router calls on that path.
-2. **Every Qdrant search carries the tenant (`session_id`) filter**, applied at one choke
-   point in retrieval_agent. The tenant value is now the authenticated user id; the
+2. **Every vector search carries the tenant (`session_id`) filter**, applied at one choke
+   point. The tenant value is now the authenticated user id; the
    payload field name stays `session_id`. A test asserts cross-tenant isolation.
 3. All model IDs, keys, and limits from env via `backend/utils/config.py` — never
    hardcoded.

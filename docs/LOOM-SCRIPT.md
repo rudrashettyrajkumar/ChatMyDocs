@@ -36,7 +36,7 @@ Show the model declining instead of guessing:
 **1:40 — Architecture flash + CTA**
 Cut to the architecture diagram (`README.md` ASCII diagram, or a screenshot of it) for
 2–3 seconds while you say:
-> "FastAPI, Qdrant, RRF retrieval, streamed and cited. If you need this for your own
+> "FastAPI, Postgres with pgvector, RRF retrieval, streamed and cited. If you need this for your own
 > documents, message me — link's below."
 
 End on the live URL on screen.

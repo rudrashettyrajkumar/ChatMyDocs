@@ -1,8 +1,7 @@
 import { getToken } from '../lib/auth-token'
 import type { ApiErrorBody, AuthResponse, AuthUser } from './types'
+import { apiFetch } from './server'
 import { ApiError } from './types'
-
-const API_URL = import.meta.env.VITE_API_URL as string
 
 async function parse<T>(res: Response): Promise<T> {
   if (res.ok) return res.json() as Promise<T>
@@ -16,7 +15,7 @@ async function parse<T>(res: Response): Promise<T> {
 }
 
 export function register(email: string, password: string, name?: string): Promise<AuthResponse> {
-  return fetch(`${API_URL}/auth/register`, {
+  return apiFetch('/auth/register', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ email, password, name: name || null }),
@@ -24,7 +23,7 @@ export function register(email: string, password: string, name?: string): Promis
 }
 
 export function login(email: string, password: string): Promise<AuthResponse> {
-  return fetch(`${API_URL}/auth/login`, {
+  return apiFetch('/auth/login', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ email, password }),
@@ -32,7 +31,7 @@ export function login(email: string, password: string): Promise<AuthResponse> {
 }
 
 export function fetchMe(): Promise<AuthUser> {
-  return fetch(`${API_URL}/auth/me`, {
+  return apiFetch('/auth/me', {
     headers: { Authorization: `Bearer ${getToken()}` },
   }).then((r) => parse<AuthUser>(r))
 }

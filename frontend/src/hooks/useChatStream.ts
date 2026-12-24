@@ -12,6 +12,7 @@ export type Turn = {
   sources: SourceItem[]
   status: ChatStatus
   detail?: string
+  code?: string
 }
 
 const BACKOFF_MS = [1000, 2000, 4000, 8000]
@@ -27,7 +28,7 @@ export function useChatStream() {
     setTurns((prev) => prev.map((t) => (t.id === id ? { ...t, ...patch } : t)))
 
   const runTurn = useCallback(async (id: number, question: string, attempt: number) => {
-    patch(id, { status: 'streaming', answer: '', sources: [], detail: undefined })
+    patch(id, { status: 'streaming', answer: '', sources: [], detail: undefined, code: undefined })
     const controller = new AbortController()
     controllers.current[id] = controller
     let lastSeq = -1
@@ -47,7 +48,7 @@ export function useChatStream() {
           patch(id, { status: 'done' })
           return
         } else if (event.type === 'error') {
-          patch(id, { status: 'error', detail: event.detail })
+          patch(id, { status: 'error', detail: event.detail, code: event.code })
           return
         }
       }
@@ -56,6 +57,7 @@ export function useChatStream() {
         patch(id, {
           status: err.status === 429 ? 'rate_limited' : 'error',
           detail: err.message,
+          code: err.code,
         })
         return
       }

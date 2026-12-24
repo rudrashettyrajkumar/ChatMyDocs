@@ -1,7 +1,7 @@
 """Query rewrite agent — question + history → route + standalone queries.
 
-ARCHITECTURE §3.2 step 2, spec E3 Req 1. One call to the `rewriter` LiteLLM
-alias (role timeout 6s, set in llm_router.ROLE_TIMEOUTS) turns the raw user
+ARCHITECTURE §3.2 step 2, spec E3 Req 1. One call to the `rewriter`
+role (role timeout 6s, set in llm_router.ROLE_TIMEOUTS) turns the raw user
 turn into the strict control signal the rest of the chat pipeline runs on:
 `route` (direct = answer from history alone, retrieval skipped; full = normal
 RAG) and 2-4 standalone English `queries` for multi-query retrieval.
@@ -10,7 +10,7 @@ Degraded beats broken (MyShiva detection_agent.py DEFAULT_DETECTION pattern,
 docchat-conventions skill): ANY failure on this pre-retrieval hot path — LLM
 timeout/error, malformed JSON, a missing field, an out-of-enum route — falls
 back to `Rewrite(route="full", queries=[question])`, logged with its reason.
-This module never raises out to the pipeline.
+The one exception: an error only the visitor can fix, such as a wrong key, is raised.
 
 Ambiguity call: spec Req 1 says queries are "2-4" but route=direct skips
 retrieval entirely (ARCHITECTURE §3.2), so its queries are never consumed —
@@ -29,6 +29,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ValidationError, field_validator
 
 from backend.utils import llm_router
+from backend.utils.ai import AI, NEEDS_VISITOR, AIError
 
 _log = logging.getLogger("docchat.rewrite_agent")
 
@@ -36,6 +37,8 @@ _log = logging.getLogger("docchat.rewrite_agent")
 _HISTORY_TURNS = 6
 _MIN_QUERIES = 2
 _MAX_QUERIES = 4
+# Far more than the JSON needs; it only bounds the cost of a runaway reply.
+_MAX_OUTPUT_TOKENS = 1000
 # If the question itself is empty (shouldn't happen via the API, but degrade safely).
 _BROAD_FALLBACK_QUERY = "What does the document say?"
 
@@ -74,24 +77,35 @@ async def rewrite(
     question: str,
     history: list[dict[str, Any]] | None = None,
     filenames: list[str] | None = None,
+    *,
+    ai: AI,
 ) -> Rewrite:
-    """Turn one user turn into a validated `Rewrite` (never raises).
+    """Turn one user turn into a validated `Rewrite`.
 
     `history` is recent turns (oldest-first, dicts with `role`/`content`); only
     the last 6 are shown to the model. `filenames` are the session's uploaded
     document names, given as context for what "the document" refers to. Any
     failure -> the safe default (`route=full`, `queries=[question]`), logged
-    with its reason.
+    with its reason. Only an `AIError` that the visitor must fix (a wrong key, no
+    credit, an unknown model) is raised: every later call would fail the same way.
     """
     messages = _build_messages(question, history or [], filenames or [])
     try:
-        response = await llm_router.complete(
-            "rewriter", messages, response_format={"type": "json_object"}
+        reply = await llm_router.complete(
+            "rewriter",
+            messages,
+            ai,
+            response_format={"type": "json_object"},
+            max_tokens=_MAX_OUTPUT_TOKENS,
         )
+    except AIError as exc:
+        if exc.code in NEEDS_VISITOR:
+            raise
+        return _default_rewrite(question, f"llm_call_failed: {exc.code}")
     except Exception as exc:  # noqa: BLE001 — boundary: any LLM/timeout failure degrades
         return _default_rewrite(question, f"llm_call_failed: {exc!r}")
     try:
-        return _to_rewrite(_loads(_content_of(response)))
+        return _to_rewrite(_loads(reply))
     except _ParseError as exc:
         return _default_rewrite(question, exc.reason)
 
@@ -105,14 +119,6 @@ def _to_rewrite(data: dict[str, Any]) -> Rewrite:
     if parsed.route == "full" and not (_MIN_QUERIES <= len(parsed.queries) <= _MAX_QUERIES):
         raise _ParseError("query_count_out_of_range")
     return parsed
-
-
-def _content_of(response: Any) -> str:
-    """Pull the text content out of a LiteLLM response (defensive)."""
-    try:
-        return response.choices[0].message.content or ""
-    except (AttributeError, IndexError, TypeError) as exc:
-        raise _ParseError(f"unreadable_response: {exc}") from exc
 
 
 def _loads(raw: str) -> dict[str, Any]:

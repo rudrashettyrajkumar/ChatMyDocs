@@ -11,7 +11,6 @@ import pytest
 
 from backend.ingestion.chunker import Chunk
 from backend.ingestion.ingest_service import run_ingestion
-from backend.utils.embeddings import EmbeddingError
 
 _FAKE_CHUNKS = [
     Chunk(chunk_index=i, text=f"chunk-{i}", page_start=1, page_end=1, token_count=10)
@@ -52,8 +51,8 @@ async def test_happy_path_progress_event_sequence():
 
     with (
         patch("backend.ingestion.ingest_service.chunk_pages", return_value=_FAKE_CHUNKS),
-        patch("backend.ingestion.ingest_service.get_qdrant", return_value=qdrant),
-        patch("backend.ingestion.ingest_service.embed", embed_mock),
+        patch("backend.utils.vector_store.get_qdrant", return_value=qdrant),
+        patch("backend.ingestion.ingest_service.embed_passages", embed_mock),
     ):
         events = await _collect(
             run_ingestion(_PAGES, doc_id=_DOC_ID, filename="report.pdf", session_id="sess-1")
@@ -102,12 +101,14 @@ async def test_mid_embed_failure_rolls_back_and_emits_error():
         call_count += 1
         if call_count == 1:
             return [[0.1, 0.2] for _ in texts]
-        raise EmbeddingError("gateway down")  # both the batch call and its one retry
+        raise RuntimeError("no memory")
 
     with (
         patch("backend.ingestion.ingest_service.chunk_pages", return_value=_FAKE_CHUNKS),
-        patch("backend.ingestion.ingest_service.get_qdrant", return_value=qdrant),
-        patch("backend.ingestion.ingest_service.embed", side_effect=_embed_fails_second_batch),
+        patch("backend.utils.vector_store.get_qdrant", return_value=qdrant),
+        patch(
+            "backend.ingestion.ingest_service.embed_passages", side_effect=_embed_fails_second_batch
+        ),
     ):
         events = await _collect(
             run_ingestion(_PAGES, doc_id=_DOC_ID, filename="report.pdf", session_id="sess-1")
@@ -131,8 +132,7 @@ async def test_mid_embed_failure_rolls_back_and_emits_error():
     assert condition.key == "doc_id"
     assert condition.match.value == _DOC_ID
 
-    # Embed was retried exactly once for the failing batch (2 calls: first fail + retry).
-    assert call_count == 3  # batch 1 (ok) + batch 2 (fail) + batch 2 retry (fail)
+    assert "memory" not in events[-1]["detail"]  # internals stay in the log
 
 
 async def test_upsert_failure_rolls_back_and_emits_error():
@@ -142,8 +142,8 @@ async def test_upsert_failure_rolls_back_and_emits_error():
 
     with (
         patch("backend.ingestion.ingest_service.chunk_pages", return_value=_FAKE_CHUNKS),
-        patch("backend.ingestion.ingest_service.get_qdrant", return_value=qdrant),
-        patch("backend.ingestion.ingest_service.embed", embed_mock),
+        patch("backend.utils.vector_store.get_qdrant", return_value=qdrant),
+        patch("backend.ingestion.ingest_service.embed_passages", embed_mock),
     ):
         events = await _collect(
             run_ingestion(_PAGES, doc_id=_DOC_ID, filename="report.pdf", session_id="sess-1")
