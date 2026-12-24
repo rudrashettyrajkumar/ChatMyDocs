@@ -5,6 +5,7 @@ import './index.css'
 import App from './App.tsx'
 import { AuthProvider } from './auth/AuthContext'
 import { ThemeProvider } from './lib/theme'
+import { ServerNotice } from './components/ServerNotice'
 import { GradientMesh } from './components/ui/GradientMesh'
 
 createRoot(document.getElementById('root')!).render(
@@ -14,6 +15,7 @@ createRoot(document.getElementById('root')!).render(
         <AuthProvider>
           <GradientMesh />
           <App />
+          <ServerNotice />
         </AuthProvider>
       </BrowserRouter>
     </ThemeProvider>

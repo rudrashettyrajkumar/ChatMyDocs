@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   ArrowRight,
@@ -10,6 +11,8 @@ import {
 } from 'lucide-react'
 import { Logo } from '../components/ui/Logo'
 import { Button } from '../components/ui/Button'
+import { useAuth } from '../auth/AuthContext'
+import { ApiError } from '../api/types'
 import { ThemeToggle } from '../components/ui/ThemeToggle'
 
 const FEATURES = [
@@ -37,6 +40,21 @@ const STEPS = [
 ]
 
 export function Landing() {
+  const { startDemo } = useAuth()
+  const [starting, setStarting] = useState(false)
+  const [demoError, setDemoError] = useState<string | null>(null)
+
+  const tryDemo = async () => {
+    setStarting(true)
+    setDemoError(null)
+    try {
+      await startDemo()
+    } catch (err) {
+      setDemoError(err instanceof ApiError ? err.message : 'Could not start the demo. Please try again.')
+      setStarting(false)
+    }
+  }
+
   return (
     <div className="min-h-dvh">
       {/* Nav */}
@@ -73,18 +91,22 @@ export function Landing() {
           retrieval pipeline built for accuracy, not guesswork.
         </p>
         <div className="mt-9 flex flex-col items-center justify-center gap-3 sm:flex-row">
+          <Button size="lg" className="w-full sm:w-auto" loading={starting} onClick={tryDemo}>
+            Try it with a sample document
+            <ArrowRight className="size-4" aria-hidden />
+          </Button>
           <Link to="/register" className="w-full sm:w-auto">
-            <Button size="lg" className="w-full sm:w-auto">
-              Start for free
-              <ArrowRight className="size-4" aria-hidden />
-            </Button>
-          </Link>
-          <Link to="/login" className="w-full sm:w-auto">
             <Button variant="secondary" size="lg" className="w-full sm:w-auto">
-              Sign in
+              Create an account
             </Button>
           </Link>
         </div>
+        <p className="mt-3 text-sm text-foreground-muted">No sign-up needed for the sample.</p>
+        {demoError && (
+          <p role="alert" className="mt-3 text-sm text-destructive">
+            {demoError}
+          </p>
+        )}
 
         {/* Floating app preview */}
         <div className="relative mx-auto mt-16 max-w-3xl">

@@ -1,7 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import * as authApi from '../api/auth'
+import { ApiError } from '../api/types'
 import type { AuthUser } from '../api/types'
+import { requestSample } from '../lib/sample-request'
 import { clearToken, getToken, setToken, setUnauthorizedHandler } from '../lib/auth-token'
 
 type AuthState = {
@@ -11,6 +13,8 @@ type AuthState = {
   initializing: boolean
   login: (email: string, password: string) => Promise<void>
   register: (email: string, password: string, name?: string) => Promise<void>
+  /** A throwaway account with the sample document, so visitors can try it at once. */
+  startDemo: () => Promise<void>
   logout: () => void
 }
 
@@ -39,7 +43,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     authApi
       .fetchMe()
       .then(setUser)
-      .catch(() => clearToken())
+      .catch((err) => {
+        // Only a rejected token signs the user out, not an unreachable server.
+        if (err instanceof ApiError && err.status === 401) clearToken()
+      })
       .finally(() => setInitializing(false))
   }, [])
 
@@ -55,8 +62,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(res.user)
   }, [])
 
+  const startDemo = useCallback(async () => {
+    requestSample()
+    await register(`guest-${crypto.randomUUID()}@demo.local`, crypto.randomUUID(), 'Guest')
+  }, [register])
+
   return (
-    <Ctx.Provider value={{ user, initializing, login, register, logout }}>{children}</Ctx.Provider>
+    <Ctx.Provider value={{ user, initializing, login, register, startDemo, logout }}>{children}</Ctx.Provider>
   )
 }
 
