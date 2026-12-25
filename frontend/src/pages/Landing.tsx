@@ -29,7 +29,7 @@ const FEATURES = [
   {
     icon: ShieldCheck,
     title: 'Private to your account',
-    body: 'Documents are scoped to your login and never leak across users. Delete them anytime.',
+    body: 'Documents are scoped to your login and never leak across users. Delete them anytime. Guest files are deleted automatically, usually within two days.',
   },
 ]
 

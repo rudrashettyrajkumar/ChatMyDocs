@@ -48,6 +48,7 @@ class VectorStore(Protocol):
     async def upsert(self, points: Sequence[Point]) -> None: ...
     async def search(self, vector: list[float], *, session_id: str, limit: int) -> list[Hit]: ...
     async def delete_document(self, doc_id: str, *, session_id: str | None) -> None: ...
+    async def delete_session(self, session_id: str) -> None: ...
     async def doc_ids_before(self, cutoff: float) -> set[str]: ...
 
 
@@ -102,6 +103,11 @@ class QdrantStore:
         fields = {"doc_id": doc_id} | ({"session_id": session_id} if session_id else {})
         await get_qdrant().delete(
             collection_name=self._collection, points_selector=self._where(**fields)
+        )
+
+    async def delete_session(self, session_id: str) -> None:
+        await get_qdrant().delete(
+            collection_name=self._collection, points_selector=self._where(session_id=session_id)
         )
 
     async def doc_ids_before(self, cutoff: float) -> set[str]:
@@ -259,6 +265,11 @@ class PgVectorStore:
             "WHERE doc_id = $1 AND ($2::text IS NULL OR session_id = $2)",
             doc_id,
             session_id,
+        )
+
+    async def delete_session(self, session_id: str) -> None:
+        await (await _get_pool()).execute(
+            "DELETE FROM docchat_chunks WHERE session_id = $1", session_id
         )
 
     async def doc_ids_before(self, cutoff: float) -> set[str]:

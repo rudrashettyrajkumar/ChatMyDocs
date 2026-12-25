@@ -5,6 +5,7 @@ by word counts, because loading it is slow."""
 
 from __future__ import annotations
 
+import fnmatch
 import hashlib
 import json
 import math
@@ -110,6 +111,8 @@ class StandIn:
             db = self.redis
             if name == "GET":
                 return db.get(key)
+            if name == "SCAN":
+                return ["0", [k for k in db if fnmatch.fnmatchcase(k, args[1])]]
             if name == "SET":
                 db[key] = args[0]
                 return "OK"

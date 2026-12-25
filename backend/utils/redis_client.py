@@ -69,6 +69,11 @@ class UpstashRedis:
     async def incr(self, key: str) -> int:
         return await self._command("INCR", key)
 
+    async def scan(self, cursor: str, *, match: str, count: int = 200) -> tuple[str, list[str]]:
+        """One page of the keys that match. Start with cursor "0", stop when it returns."""
+        following, keys = await self._command("SCAN", cursor, "MATCH", match, "COUNT", count)
+        return str(following), keys
+
     async def delete(self, key: str) -> int:
         return await self._command("DEL", key)
 

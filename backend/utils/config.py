@@ -106,6 +106,8 @@ class Settings(BaseSettings):
     # MAX_QUESTIONS_PER_DAY). Since auth landed, accounts and their documents
     # persist indefinitely; this no longer governs data expiry.
     SESSION_TTL_HOURS: int = 24
+    # Guest accounts (services/guests.py). Registered accounts have no time limit.
+    GUEST_TTL_HOURS: int = 24
     EMBED_BATCH_SIZE: int = 4  # small, so that slow servers show progress
 
     @property

@@ -1,6 +1,7 @@
-name: Cleanup orphaned chunks
+name: Cleanup guests and orphaned chunks
 
-# Daily orphan sweep (spec E6 Req 3, ARCHITECTURE §9): deletes ingestions that
+# Daily: deletes guest accounts older than 24 hours with all their data
+# (backend/services/guests.py). Registered accounts are never touched. Then the orphan sweep (spec E6 Req 3, ARCHITECTURE §9): deletes ingestions that
 # never got a matching Redis doc record (see backend/scripts/cleanup_expired.py
 # for why this is "orphans", not a blanket 24h TTL — real user documents have
 # none since the auth pivot). With Qdrant, this is also the
@@ -45,7 +46,7 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           QDRANT_URL: ${{ secrets.QDRANT_URL }}
           QDRANT_API_KEY: ${{ secrets.QDRANT_API_KEY }}
-          QDRANT_COLLECTION: docchat_chunks
+          QDRANT_COLLECTION: docchat_chunks_384
           UPSTASH_URL: ${{ secrets.UPSTASH_URL }}
           UPSTASH_TOKEN: ${{ secrets.UPSTASH_TOKEN }}
         run: |

@@ -1,4 +1,5 @@
-"""Daily orphan cleanup (spec E6 Req 3, ARCHITECTURE §9).
+"""Daily cleanup: expired guest accounts (`services/guests.py`), then orphaned uploads
+(spec E6 Req 3, ARCHITECTURE §9). The rest of this text is about the orphans.
 
 **Why "orphan", not "24h TTL":** the original spec (pre-auth) wiped every
 stored chunk older than 24h — that matched the old anonymous-session design.
@@ -26,8 +27,10 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import sys
 import time
 
+from backend.services.guests import delete_expired_guests
 from backend.utils.redis_client import dc_key, get_redis
 from backend.utils.vector_store import get_vector_store
 
@@ -98,10 +101,18 @@ async def _main() -> None:
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO)
+    guests = await delete_expired_guests(dry_run=args.dry_run)
+    print(
+        f"guests: {guests.guests}, of them expired: {guests.expired} with {guests.documents} "
+        f"document(s); deleted: {guests.deleted}, failed: {guests.failed}; "
+        f"registered accounts, not touched: {guests.registered}"
+    )
     deleted = await cleanup_expired(grace_seconds=args.grace_seconds, dry_run=args.dry_run)
     await get_vector_store().close()
     verb = "would delete" if args.dry_run else "deleted"
     print(f"{verb} {deleted} orphaned document(s)")
+    if guests.failed:
+        sys.exit(1)
 
 
 if __name__ == "__main__":

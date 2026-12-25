@@ -1,6 +1,7 @@
 import { Sparkles } from 'lucide-react'
 import { AiPanel } from './AiPanel'
 import { Dropzone } from './Dropzone'
+import { useAuth } from '../auth/AuthContext'
 import { DocCard } from './DocCard'
 import { IngestProgress } from './IngestProgress'
 import type { DocSummary } from '../api/types'
@@ -31,6 +32,7 @@ export function Sidebar({
   aiPanelOpen,
   onAiPanelOpen,
 }: Props) {
+  const { user } = useAuth()
   const atLimit = docs.length >= MAX_DOCS_PER_SESSION
   const pendingUploads = Object.entries(uploads).filter(([, u]) => u.stage !== 'ready')
 
@@ -79,7 +81,11 @@ export function Sidebar({
         ))}
       </div>
 
-      <p className="text-sm text-foreground-muted">Documents stay until you delete them.</p>
+      <p className="text-sm text-foreground-muted">
+        {user?.guest
+          ? 'Guest files are deleted automatically, usually within two days.'
+          : 'Documents stay until you delete them.'}
+      </p>
     </div>
   )
 }

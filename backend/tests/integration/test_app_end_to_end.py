@@ -3,21 +3,28 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import os
 import threading
 import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
 
+import jwt
 import pytest
 from fastapi.testclient import TestClient
 from qdrant_client import AsyncQdrantClient
 
+from backend.middleware.jwt_auth import issue_jwt
+from backend.services.guests import delete_expired_guests
 from backend.tests.conftest import AI, AI_KEY
 from backend.tests.integration.stand_in import StandIn, word_vector
 from backend.utils import llm_router, local_embeddings, qdrant_client, redis_client
 from backend.utils.ai import BASE_URLS, CATALOG, AIError, demo_ai, own_ai
 from backend.utils.config import get_settings
+from backend.utils.vector_store import get_vector_store
 
 _PASSWORD = "password123"
 _POLICY = "Customers may request refunds within thirty days of purchase. " * 8
@@ -354,3 +361,132 @@ def test_bad_files_are_refused_and_free_their_slot(world, data, status, error):
     for _ in range(4):  # one more than MAX_DOCS_PER_SESSION
         resp = _upload(world, alice, data)
         assert (resp.status_code, resp.json()["error"]) == (status, error)
+
+
+# --- Guests are deleted after 24 hours (services/guests.py) ---
+
+
+def _guest_email() -> str:
+    return f"guest-{uuid.uuid4()}@demo.local"
+
+
+def _account(world, email: str, *, age_hours: float) -> tuple[dict[str, str], str]:
+    """An account with a document and a chat, created `age_hours` ago: (headers, id)."""
+    headers = _sign_up(world, email)
+    _upload(world, headers, _pdf(_POLICY))
+    assert _ask(world, headers)["last"] == "done"
+    record = world.remote.redis[f"dc:user:{email}"]
+    record["created_at"] = str(time.time() - age_hours * 3600)
+    return headers, record["id"]
+
+
+def _owned(world, email: str, user_id: str) -> set[str]:
+    """Every Redis key that belongs to the account."""
+    redis = world.remote.redis
+    docs = {k for k, v in redis.items() if isinstance(v, dict) and v.get("session_id") == user_id}
+    return docs | {k for k in redis if user_id in k or k == f"dc:user:{email}"}
+
+
+def _chunks(world, user_id: str) -> int:
+    async def search():
+        store = get_vector_store()
+        return await store.search(word_vector("refunds"), session_id=user_id, limit=50)
+
+    return len(world.portal.call(search))
+
+
+def _sweep(world, **options):
+    return world.portal.call(lambda: delete_expired_guests(**options))
+
+
+@_both_stores
+def test_only_expired_guests_are_deleted_and_completely(world):
+    old, young, person = _guest_email(), _guest_email(), f"ana-{uuid.uuid4()}@example.com"
+    # Nobody can convert a guest today. If that is added, the record gets the new address.
+    converted, lookalike = _guest_email(), f"guest-{uuid.uuid4()}@demo.local.example.com"
+    ids = {
+        email: _account(world, email, age_hours=hours)[1]
+        for email, hours in {
+            old: 25.5, young: 23, person: 900, converted: 900, lookalike: 900
+        }.items()
+    }
+    world.remote.redis[f"dc:user:{converted}"]["email"] = "bob@example.com"
+    kept = [email for email in ids if email != old]
+    before = {email: _owned(world, email, ids[email]) for email in ids}
+    assert all(len(keys) >= 6 for keys in before.values())  # user, id, docs, doc, chat, count
+
+    plan = _sweep(world, dry_run=True)
+    assert (plan.guests, plan.expired, plan.documents, plan.deleted) == (3, 1, 1, 0)
+    assert plan.registered == 2
+    assert _owned(world, old, ids[old]) == before[old]
+    assert _chunks(world, ids[old])
+
+    done = _sweep(world)
+    assert (done.expired, done.deleted, done.failed) == (1, 1, 0)
+    assert _owned(world, old, ids[old]) == set()
+    assert _chunks(world, ids[old]) == 0
+    for email in kept:
+        assert _owned(world, email, ids[email]) == before[email]
+        assert _chunks(world, ids[email])
+
+    state = copy.deepcopy(world.remote.redis)
+    again = _sweep(world)
+    assert (again.guests, again.expired, again.deleted) == (2, 0, 0)
+    assert world.remote.redis == state
+
+
+@_both_stores
+def test_two_sweeps_at_once_and_a_sweep_after_a_failure(world, monkeypatch):
+    emails = [_guest_email() for _ in range(3)]
+    ids = [_account(world, email, age_hours=30)[1] for email in emails]
+    store = type(get_vector_store())
+    real = store.delete_session
+
+    async def broken(self, session_id):
+        if session_id == ids[0]:
+            raise ConnectionError("database asleep")
+        await real(self, session_id)
+
+    monkeypatch.setattr(store, "delete_session", broken)
+    first = _sweep(world)
+    assert (first.deleted, first.failed) == (2, 1)
+    assert f"dc:user:{emails[0]}" in world.remote.redis  # so that the next run finds it
+    monkeypatch.setattr(store, "delete_session", real)
+
+    async def both():
+        return await asyncio.gather(delete_expired_guests(), delete_expired_guests())
+
+    assert all(result.failed == 0 for result in world.portal.call(both))
+    for email, user_id in zip(emails, ids, strict=True):
+        assert _owned(world, email, user_id) == set()
+        assert _chunks(world, user_id) == 0
+
+
+def test_a_guest_token_ends_with_the_guest_but_others_stay_valid(world):
+    """Otherwise an open tab could upload files for an account that no longer exists."""
+
+    def status(email: str, age_hours: float) -> int:
+        then = datetime.now(UTC) - timedelta(hours=age_hours)
+        token = issue_jwt(user_id="u1", email=email, now=then)
+        return world.get("/documents", headers={"Authorization": f"Bearer {token}"}).status_code
+
+    assert status(_guest_email(), 23) == 200
+    assert status(_guest_email(), 24.1) == 401
+    assert status("ana@example.com", 24.1) == 200
+
+    # A token from before this rule carries no `iat`.
+    expires = datetime.now(UTC) + timedelta(days=get_settings().JWT_TTL_DAYS, hours=-25)
+    claims = {"sub": "u1", "email": _guest_email(), "exp": expires}
+    token = jwt.encode(claims, get_settings().JWT_SECRET, algorithm="HS256")
+    assert world.get("/documents", headers={"Authorization": f"Bearer {token}"}).status_code == 401
+
+
+def test_signing_in_again_gives_a_guest_no_more_time(world):
+    email = _guest_email()
+    _account(world, email, age_hours=24.5)
+    resp = world.post("/auth/login", json={"email": email, "password": _PASSWORD}).json()
+    assert resp["user"]["guest"] is True
+    headers = {"Authorization": f"Bearer {resp['access_token']}"}
+    assert world.get("/documents", headers=headers).status_code == 401
+    person = world.post("/auth/register", json={"email": "a@b.example", "password": _PASSWORD})
+    assert person.json()["user"]["guest"] is False

@@ -13,12 +13,14 @@ from __future__ import annotations
 
 import logging
 import re
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field, field_validator
 
 from backend.middleware.jwt_auth import get_current_user, issue_jwt
 from backend.middleware.rate_limit import check_login_email, limit_per_ip
+from backend.services.guests import is_guest
 from backend.services.users import (
     AuthUnavailable,
     AuthUser,
@@ -61,6 +63,7 @@ class UserOut(BaseModel):
     email: str
     name: str | None = None
     created_at: float
+    guest: bool = False  # deleted automatically, see services/guests.py
 
 
 class AuthResponse(BaseModel):
@@ -69,12 +72,20 @@ class AuthResponse(BaseModel):
 
 
 def _user_out(user: AuthUser) -> UserOut:
-    return UserOut(id=user.id, email=user.email, name=user.name, created_at=user.created_at)
+    return UserOut(
+        id=user.id,
+        email=user.email,
+        name=user.name,
+        created_at=user.created_at,
+        guest=is_guest(user.email),
+    )
 
 
 def _auth_response(user: AuthUser) -> AuthResponse:
+    # Signing in again does not give a guest more time.
+    started = datetime.fromtimestamp(user.created_at, UTC) if is_guest(user.email) else None
     return AuthResponse(
-        access_token=issue_jwt(user_id=user.id, email=user.email),
+        access_token=issue_jwt(user_id=user.id, email=user.email, now=started),
         user=_user_out(user),
     )
 
