@@ -5,7 +5,7 @@ import { ApiError } from '../api/types'
 import type { AuthUser } from '../api/types'
 import { forgetUnrememberedKey } from '../lib/ai'
 import { requestSample } from '../lib/sample-request'
-import { clearToken, getToken, setToken, setUnauthorizedHandler } from '../lib/auth-token'
+import { clearToken, getToken, handleUnauthorized, setToken, setUnauthorizedHandler } from '../lib/auth-token'
 
 type AuthState = {
   user: AuthUser | null
@@ -47,7 +47,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .then(setUser)
       .catch((err) => {
         // Only a rejected token signs the user out, not an unreachable server.
-        if (err instanceof ApiError && err.status === 401) clearToken()
+        if (err instanceof ApiError && err.status === 401) handleUnauthorized()
       })
       .finally(() => setInitializing(false))
   }, [])
