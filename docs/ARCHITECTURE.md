@@ -10,6 +10,9 @@
 >   document stays searchable whatever model answers. `RELEVANCE_THRESHOLD` is now 0.50.
 > - **Hosting:** Render (server), Neon with pgvector, Upstash, Cloudflare Pages (website).
 >   Qdrant still works.
+> - **Guests** (`guest-<uuid>@demo.local`) are signed out 24 hours after creation and then
+>   deleted with everything they own (`backend/services/guests.py`), by the server while it
+>   is awake and by the daily cleanup job. Registered accounts keep their data.
 > - `/sample` is a prepared conversation, labelled as such, that needs no server and no AI.
 
 **v1.0 · July 4, 2026 · Budget: ₹0 extra/month (rides on existing free tiers + Railway Hobby) · Timeline: 1 week**

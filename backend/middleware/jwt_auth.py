@@ -24,6 +24,7 @@ import jwt
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+from backend.services.guests import guest_expired, is_guest
 from backend.services.users import AuthUnavailable, AuthUser, load_user
 from backend.utils.config import get_settings
 
@@ -46,10 +47,10 @@ def _secret() -> str:
 
 
 def issue_jwt(*, user_id: str, email: str, now: datetime | None = None) -> str:
-    """Sign a token with claims {sub, email, exp} (TTL from config)."""
+    """Sign a token with claims {sub, email, iat, exp} (TTL from config)."""
     now = now or datetime.now(UTC)
     ttl = timedelta(days=get_settings().JWT_TTL_DAYS)
-    claims = {"sub": user_id, "email": email, "exp": now + ttl}
+    claims = {"sub": user_id, "email": email, "iat": now, "exp": now + ttl}
     return jwt.encode(claims, _secret(), algorithm=JWT_ALGORITHM)
 
 
@@ -63,7 +64,7 @@ def _unauthorized() -> HTTPException:
 
 def _decode(token: str) -> dict[str, Any]:
     try:
-        return jwt.decode(
+        claims = jwt.decode(
             token,
             _secret(),
             algorithms=[JWT_ALGORITHM],
@@ -74,6 +75,12 @@ def _decode(token: str) -> dict[str, Any]:
         # (ExpiredSignatureError is a PyJWTError subclass), never server errors.
         _log.info("jwt rejected", extra={"reason": repr(exc)})
         raise _unauthorized() from exc
+    if is_guest(str(claims.get("email", ""))):
+        # Tokens from before the time limit have no `iat`, but their lifetime is known.
+        issued = claims.get("iat") or claims["exp"] - get_settings().JWT_TTL_DAYS * 86400
+        if guest_expired(issued):
+            raise _unauthorized()
+    return claims
 
 
 async def get_current_user_id(

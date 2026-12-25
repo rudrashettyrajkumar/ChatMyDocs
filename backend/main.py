@@ -1,7 +1,8 @@
 """FastAPI app factory. Entrypoint: `uvicorn backend.main:app`."""
 
+import asyncio
 import logging
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -10,6 +11,7 @@ from fastapi.responses import JSONResponse
 from backend.api import auth, chat, documents, health
 from backend.middleware.body_limit import BodyLimitMiddleware
 from backend.scripts.create_collection import ensure_collection
+from backend.services.guests import delete_expired_guests
 from backend.utils import embeddings, redis_client
 from backend.utils.ai import AIError
 from backend.utils.config import get_settings
@@ -17,6 +19,21 @@ from backend.utils.vector_store import get_vector_store
 
 logging.basicConfig(level=logging.INFO)
 _log = logging.getLogger("docchat.app")
+
+# After the start-up rush, then again while the server stays awake. The daily GitHub job
+# (`cleanup.yml`) covers the time when it sleeps.
+_FIRST_SWEEP_S = 120
+_SWEEP_EVERY_S = 6 * 3600
+
+
+async def _sweep_guests() -> None:
+    await asyncio.sleep(_FIRST_SWEEP_S)
+    while True:
+        try:
+            await delete_expired_guests()
+        except Exception as exc:  # noqa: BLE001 — housekeeping must never stop the server
+            _log.warning("guest sweep failed: %r", exc)
+        await asyncio.sleep(_SWEEP_EVERY_S)
 
 
 @asynccontextmanager
@@ -40,7 +57,11 @@ async def _lifespan(_app: FastAPI):
         await embeddings.embed_questions(["warm up"])
     except Exception as exc:  # noqa: BLE001 — sign-in and the documents list still work
         _log.error("embedding model not available: %r", exc)
+    sweep = asyncio.create_task(_sweep_guests())
     yield
+    sweep.cancel()
+    with suppress(asyncio.CancelledError):
+        await sweep
     await get_vector_store().close()
 
 

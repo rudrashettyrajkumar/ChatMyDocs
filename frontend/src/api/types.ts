@@ -3,6 +3,8 @@ export type AuthUser = {
   email: string
   name: string | null
   created_at: number
+  /** A throwaway account that the server deletes automatically. */
+  guest?: boolean
 }
 
 export type AuthResponse = {

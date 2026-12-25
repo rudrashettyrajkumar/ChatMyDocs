@@ -68,6 +68,11 @@ citation-grounded answer.
   could be recorded against an account, so failed uploads never leak as
   permanent, invisible storage.
 
+- **Guests leave nothing behind** — "Try it with a sample document" creates a guest
+  account. It ends after 24 hours and is then deleted with its files, chats and vectors, by
+  the server while it is awake and by a daily job, so usually within two days. Registered
+  accounts are never deleted automatically.
+
 ## Measured, not made up
 
 Measured on the live demo (https://docchat-98q.pages.dev) on 25 December 2026, single runs
