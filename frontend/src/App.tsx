@@ -1,6 +1,7 @@
 import { Navigate, Route, Routes } from 'react-router-dom'
 import { Loader2 } from 'lucide-react'
 import { useAuth } from './auth/AuthContext'
+import { guestSessionEnded } from './lib/auth-token'
 import { Landing } from './pages/Landing'
 import { Login } from './pages/Login'
 import { Register } from './pages/Register'
@@ -19,7 +20,7 @@ function FullscreenLoader() {
 function Protected({ children }: { children: React.ReactNode }) {
   const { user, initializing } = useAuth()
   if (initializing) return <FullscreenLoader />
-  if (!user) return <Navigate to="/login" replace />
+  if (!user) return <Navigate to={guestSessionEnded() ? '/' : '/login'} replace />
   return <>{children}</>
 }
 

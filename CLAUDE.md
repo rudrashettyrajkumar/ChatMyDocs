@@ -36,6 +36,7 @@ mint our OWN HS256 JWT (`JWT_SECRET`, 7-day). Login is required for everything. 
 authenticated **user id is the tenant key** — it is what threads through the code as
 `session_id` and scopes every vector search + `dc:*` key. Documents and chat history
 **persist with the account** (no TTL); only the per-day rate-limit counters expire.
+- Guests (`guest-<uuid>@demo.local`) are the exception: signed out after 24 h, then deleted with all their data (`backend/services/guests.py`). Registered accounts never expire.
 Frontend: `/` landing, `/login`, `/register`, protected `/app`; JWT in localStorage,
 sent as `Authorization: Bearer`; a 401 logs the user out. Light-first colorful
 glassmorphism UI with a dark-mode toggle (see `docs/DESIGN-SYSTEM.md`).

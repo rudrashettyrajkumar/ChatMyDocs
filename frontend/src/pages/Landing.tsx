@@ -13,6 +13,7 @@ import { Logo } from '../components/ui/Logo'
 import { Button } from '../components/ui/Button'
 import { useAuth } from '../auth/AuthContext'
 import { ApiError } from '../api/types'
+import { guestSessionEnded } from '../lib/auth-token'
 import { ThemeToggle } from '../components/ui/ThemeToggle'
 
 const FEATURES = [
@@ -77,6 +78,19 @@ export function Landing() {
 
       {/* Hero */}
       <section className="mx-auto max-w-6xl px-5 pb-16 pt-16 text-center sm:pt-24">
+        {guestSessionEnded() && (
+          <p
+            role="status"
+            className="mx-auto mb-8 max-w-2xl rounded-xl border border-brand/40 bg-brand/5 px-4 py-3 text-sm"
+          >
+            <strong>Your guest session has ended.</strong> Guest sessions last 24 hours, and their
+            files are deleted automatically. Start again with the sample below, or{' '}
+            <Link to="/register" className="font-semibold text-brand hover:underline">
+              create an account
+            </Link>{' '}
+            to keep your documents.
+          </p>
+        )}
         <span className="glass mx-auto inline-flex items-center gap-2 rounded-full px-4 py-1.5 text-sm font-medium text-foreground-muted">
           <Sparkles className="size-4 text-brand" aria-hidden />
           Chat with your documents — with citations
